@@ -11,7 +11,7 @@ STM32F103 sentry turret design with a live 3D digital twin in your browser
 ![3D](https://img.shields.io/badge/Three.js-r128-ffaa00?style=for-the-badge)
 ![Type](https://img.shields.io/badge/CEP-Microprocessor%20Systems-ff2a4b?style=for-the-badge)
 
-### [🚀 LIVE DEMO](PASTE_LIVE_DEMO_LINK_HERE)
+### [🚀 LIVE DEMO](https://astra-zombater.github.io/Autonomous-2-axis-target-acquisition-fire-control-turret/)
 
 </div>
 
