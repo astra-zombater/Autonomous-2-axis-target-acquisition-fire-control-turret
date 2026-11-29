@@ -19,7 +19,7 @@
             --amber: #ffaa00;
             --crimson: #ff2a4b;
         }
-
+ 
         * {
             box-sizing: border-box;
             user-select: none;
