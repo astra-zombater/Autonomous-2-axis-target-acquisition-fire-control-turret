@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🎯 Autonomous 2-Axis Target Acquisition & Fire-Control Turret
+# 🎯 Autonomous 2-Axis Target Acquisition & Fire-Control Turrent
 
 **Sweep. Confirm. Lock. Fire.**
 
