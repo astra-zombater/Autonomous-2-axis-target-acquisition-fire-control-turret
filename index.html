@@ -1,0 +1,1967 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>STM32F103 2-Axis Sentry Turret — 3D Tactical Simulation</title>
+    <!-- Tailwind CSS for responsive HUD layout -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js r128 for 3D WebGL Rendering -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-obsidian: #070a0d;
+            --panel-bg: rgba(11, 16, 22, 0.86);
+            --border-dim: rgba(0, 255, 136, 0.22);
+            --emerald: #00ff88;
+            --amber: #ffaa00;
+            --crimson: #ff2a4b;
+        }
+
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: var(--bg-obsidian);
+            color: #e2e8f0;
+            font-family: 'Inter', sans-serif;
+        }
+
+        .font-mono-tech {
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        /* Tactical Glassmorphic HUD Panels */
+        .hud-panel {
+            background: var(--panel-bg);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid var(--border-dim);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.65), inset 0 0 12px rgba(0, 255, 136, 0.04);
+        }
+
+        /* Subtle scanline overlay */
+        .scanlines {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 2;
+            background: linear-gradient(
+                rgba(18, 16, 16, 0) 50%, 
+                rgba(0, 0, 0, 0.18) 50%
+            );
+            background-size: 100% 4px;
+        }
+
+        /* Custom tactical range slider */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: rgba(255, 255, 255, 0.12);
+            height: 5px;
+            border-radius: 999px;
+            outline: none;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: var(--emerald);
+            cursor: pointer;
+            box-shadow: 0 0 8px var(--emerald);
+        }
+
+        /* Custom scrollbar for USART terminal */
+        #uart-log::-webkit-scrollbar {
+            width: 4px;
+        }
+        #uart-log::-webkit-scrollbar-track {
+            background: rgba(0, 0, 0, 0.3);
+        }
+        #uart-log::-webkit-scrollbar-thumb {
+            background: rgba(0, 255, 136, 0.35);
+            border-radius: 4px;
+        }
+
+        @keyframes pulse-crimson {
+            0%, 100% { box-shadow: 0 0 8px rgba(255, 42, 75, 0.4); }
+            50% { box-shadow: 0 0 20px rgba(255, 42, 75, 0.9); }
+        }
+
+        .state-engage-glow {
+            animation: pulse-crimson 0.8s infinite;
+            border-color: #ff2a4b !important;
+        }
+
+        @keyframes pulse-astra {
+            0%, 100% { text-shadow: 0 0 8px rgba(0, 255, 136, 0.4), 0 0 16px rgba(0, 255, 136, 0.1); }
+            50% { text-shadow: 0 0 12px rgba(0, 255, 136, 0.9), 0 0 24px rgba(0, 255, 136, 0.6); }
+        }
+        .astra-slogan {
+            animation: pulse-astra 2.5s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Fullscreen 3D WebGL Viewport -->
+    <div id="canvas-container"></div>
+    <div class="scanlines"></div>
+
+    <!-- Top Header Bar -->
+    <header class="fixed top-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <div class="hud-panel rounded-xl px-4 py-2.5 flex items-center gap-3 pointer-events-auto">
+            <div class="w-2.5 h-2.5 rounded-full bg-[#00ff88] animate-pulse shadow-[0_0_10px_#00ff88]"></div>
+            <div>
+                <h1 class="text-xs sm:text-sm font-bold tracking-wider uppercase text-white">
+                    <!-- STM32F103 Autonomous 2-Axis Sentry FCS -->
+                     Autonomous 2-Axis Target Aquisition & Fire-Control Turret
+                </h1>
+                <p class="text-[10px] sm:text-xs font-mono-tech text-emerald-400/80">
+                    ARM Cortex-M3 @ 72MHz • Bare-Metal TIM2 PWM + HC-SR04 Acoustic Radar <br>
+                </p>
+               </div>
+        </div>
+
+        <!-- FSM State Badge & Quick Actions -->
+        <div class="flex items-center gap-2 pointer-events-auto">
+            <button id="btn-enter-briefing" class="hud-panel rounded-xl px-3 py-2 text-xs font-bold font-mono-tech text-sky-300 hover:bg-sky-500/20 border-sky-500/40 transition flex items-center gap-1.5 shadow-[0_0_10px_rgba(14,165,233,0.3)]">
+                ⚡ PROJECT BRIEFING
+            </button>
+
+            <div id="state-badge" class="hud-panel rounded-xl px-3.5 py-2 flex items-center gap-2.5 transition-all">
+                <span class="text-[10px] uppercase tracking-widest text-slate-400 font-mono-tech hidden sm:inline">FSM STATE:</span>
+                <span id="state-text" class="text-xs sm:text-sm font-bold font-mono-tech text-[#00ff88]">STATE_PATROL</span>
+            </div>
+
+            <button id="btn-audio" class="hud-panel rounded-xl px-3 py-2 text-xs font-mono-tech text-slate-200 hover:border-emerald-400 transition flex items-center gap-1.5" title="Toggle Piezo Buzzer Audio">
+                <span id="audio-icon">🔇</span>
+                <span class="hidden sm:inline" id="audio-label">BUZZER: OFF</span>
+            </button>
+
+            <button id="btn-toggle-hud" class="hud-panel rounded-xl px-3 py-2 text-xs font-mono-tech text-emerald-300 hover:bg-emerald-500/10 transition md:hidden">
+                HUD
+            </button>
+        </div>
+    </header>
+
+    <!-- Left Panel: STM32 Registers, Controls & Target Spawner -->
+    <aside id="left-hud" class="fixed top-20 left-3 bottom-3 w-72 sm:w-80 z-10 flex flex-col gap-3 pointer-events-none transition-transform duration-300">
+        
+        <!-- Live Telemetry & Hardware Registers -->
+        <div class="hud-panel rounded-xl p-3.5 pointer-events-auto">
+            <div class="flex items-center justify-between border-b border-emerald-500/20 pb-2 mb-2.5">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-400 font-mono-tech">Live Telemetry & Registers</span>
+                <span class="text-[10px] font-mono-tech text-slate-400">KEIL MDK MIRROR</span>
+            </div>
+
+            <!-- Kinematic Metrics -->
+            <div class="grid grid-cols-4 gap-2 mb-3 text-center">
+                <div class="bg-black/40 rounded-lg p-2 border border-white/5">
+                    <div class="text-[10px] text-slate-400 font-mono-tech">AZIMUTH</div>
+                    <div id="val-azimuth" class="text-sm font-bold font-mono-tech text-white">090°</div>
+                </div>
+                <div class="bg-black/40 rounded-lg p-2 border border-white/5">
+                    <div class="text-[10px] text-slate-400 font-mono-tech">ELEVATION</div>
+                    <div id="val-elevation" class="text-sm font-bold font-mono-tech text-white">+00°</div>
+                </div>
+                <div class="bg-black/40 rounded-lg p-2 border border-white/5">
+                    <div class="text-[10px] text-slate-400 font-mono-tech">RANGE</div>
+                    <div id="val-range" class="text-sm font-bold font-mono-tech text-emerald-400">-- cm</div>
+                </div>
+                <div class="bg-black/40 rounded-lg p-2 border border-crimson/20">
+                    <div class="text-[10px] text-slate-400 font-mono-tech">TRGT HP</div>
+                    <div id="val-health" class="text-sm font-bold font-mono-tech text-[#ff2a4b]">100%</div>
+                </div>
+            </div>
+
+            <!-- STM32 Hardware Registers -->
+            <div class="space-y-1.5 text-[11px] font-mono-tech bg-black/50 rounded-lg p-2.5 border border-emerald-500/15">
+                <div class="flex justify-between">
+                    <span class="text-slate-400">TIM2-&gt;CCR1 (Pan):</span>
+                    <span id="reg-ccr1" class="text-emerald-300">1500 µs</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-400">TIM2-&gt;CCR2 (Tilt):</span>
+                    <span id="reg-ccr2" class="text-emerald-300">1500 µs</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-400">TIM3-&gt;CNT (Echo):</span>
+                    <span id="reg-tim3" class="text-amber-300">00000 µs</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-400">GPIOB-&gt;ODR (FCS):</span>
+                    <span id="reg-gpiob" class="text-slate-300">0x0000 [SAFE]</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-400">VERIFY HITS:</span>
+                    <span id="reg-hits" class="text-sky-300">0 / 3</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tactical Controls -->
+        <div class="hud-panel rounded-xl p-3.5 pointer-events-auto space-y-3">
+            <div class="flex items-center justify-between border-b border-emerald-500/20 pb-1.5">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-400 font-mono-tech">Fire-Control Parameters</span>
+            </div>
+
+            <!-- Engagement Radius Slider -->
+            <div>
+                <div class="flex justify-between text-[11px] font-mono-tech mb-1">
+                    <span class="text-slate-300">Engage Threshold:</span>
+                    <span id="lbl-threshold" class="text-[#ff2a4b] font-bold">40 cm</span>
+                </div>
+                <input id="slider-threshold" type="range" min="15" max="60" value="40" class="w-full">
+            </div>
+
+            <!-- Sweep Speed Slider -->
+            <div>
+                <div class="flex justify-between text-[11px] font-mono-tech mb-1">
+                    <span class="text-slate-300">Pan Sweep Rate:</span>
+                    <span id="lbl-speed" class="text-emerald-300 font-bold">1.0x</span>
+                </div>
+                <input id="slider-speed" type="range" min="0.2" max="2.5" step="0.1" value="1.0" class="w-full">
+            </div>
+
+            <!-- Target & Turret Action Buttons -->
+            <div class="grid grid-cols-2 gap-2 pt-1">
+                <button id="btn-spawn" class="bg-[#ff2a4b]/20 hover:bg-[#ff2a4b]/35 border border-[#ff2a4b]/60 text-[#ff8fa0] rounded-lg py-2 px-2.5 text-[11px] font-mono-tech font-semibold transition">
+                    + SPAWN INTRUDER
+                </button>
+                <button id="btn-auto-target" class="bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-500/50 text-emerald-300 rounded-lg py-2 px-2.5 text-[11px] font-mono-tech font-semibold transition">
+                    AUTO-DRONE: OFF
+                </button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+                <button id="btn-manual-mode" class="bg-sky-500/15 hover:bg-sky-500/30 border border-sky-500/50 text-sky-300 rounded-lg py-1.5 px-2.5 text-[11px] font-mono-tech transition">
+                    MODE: AUTONOMOUS
+                </button>
+                <button id="btn-reset-cam" class="bg-white/5 hover:bg-white/15 border border-white/15 text-slate-300 rounded-lg py-1.5 px-2.5 text-[11px] font-mono-tech transition">
+                    RESET CAMERA
+                </button>
+            </div>
+
+            <!-- Manual Override Sliders (Hidden unless Manual Mode active) -->
+            <div id="manual-controls" class="hidden space-y-2 pt-2 border-t border-white/10">
+                <div>
+                    <div class="flex justify-between text-[10px] font-mono-tech text-sky-300">
+                        <span>MANUAL PAN (15°–165°)</span>
+                        <span id="lbl-man-pan">90°</span>
+                    </div>
+                    <input id="slider-man-pan" type="range" min="15" max="165" value="90" class="w-full">
+                </div>
+                <div>
+                    <div class="flex justify-between text-[10px] font-mono-tech text-sky-300">
+                        <span>MANUAL TILT (-20°–+45°)</span>
+                        <span id="lbl-man-tilt">0°</span>
+                    </div>
+                    <input id="slider-man-tilt" type="range" min="-20" max="45" value="0" class="w-full">
+                </div>
+                <button id="btn-man-fire" class="w-full bg-[#ff2a4b] text-white font-mono-tech text-[11px] font-bold py-1.5 rounded-lg shadow-[0_0_12px_rgba(255,42,75,0.6)]">
+                    HOLD TO FIRE LASER (PB0)
+                </button>
+            </div>
+        </div>
+
+        <!-- Controls Legend -->
+        <div class="hud-panel rounded-xl p-3 pointer-events-auto text-[10px] font-mono-tech text-slate-400 space-y-1 mt-auto hidden sm:block">
+            <div class="text-slate-200 font-semibold mb-1">SIMULATOR CONTROLS:</div>
+            <div>• <span class="text-emerald-400">Drag Target Sphere</span>: Move intruder in 3D</div>
+            <div>• <span class="text-emerald-400">WASD / Arrows</span>: Move intruder X/Z</div>
+            <div>• <span class="text-emerald-400">Q / E Keys</span>: Adjust intruder altitude</div>
+            <div>• <span class="text-emerald-400">Left-Drag Empty Space</span>: Orbit 3D camera</div>
+            <div>• <span class="text-emerald-400">Scroll / Pinch</span>: Zoom in/out</div>
+        </div>
+    </aside>
+
+    <!-- Right / Bottom Panel: 2D Polar Radar & Live USART1 Serial Terminal -->
+    <aside id="right-hud" class="fixed bottom-3 right-3 left-3 md:left-auto md:w-96 z-10 flex flex-col gap-3 pointer-events-none">
+        
+        <!-- 2D Mini Polar Radar Scope -->
+        <div class="hud-panel rounded-xl p-3 pointer-events-auto self-end flex items-center gap-3">
+            <canvas id="radar-canvas" width="130" height="80" class="rounded-lg bg-black/70 border border-emerald-500/25"></canvas>
+            <div class="text-[10px] font-mono-tech space-y-1">
+                <div class="text-emerald-400 font-bold uppercase">Ultrasonic Scope</div>
+                <div class="text-slate-400">IFOV Cone: <span class="text-white">15°</span></div>
+                <div class="text-slate-400">FOR Arc: <span class="text-white">150°</span></div>
+                <div class="text-slate-400">Max Range: <span class="text-white">60 cm</span></div>
+            </div>
+        </div>
+
+        <!-- USART1 Serial Console -->
+        <div class="hud-panel rounded-xl p-3 pointer-events-auto">
+            <div class="flex items-center justify-between border-b border-emerald-500/20 pb-1.5 mb-2">
+                <div class="flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                    <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-400 font-mono-tech">USART1 Telemetry (115200)</span>
+                </div>
+                <button id="btn-clear-uart" class="text-[10px] font-mono-tech text-slate-400 hover:text-white">CLEAR</button>
+            </div>
+            <div id="uart-log" class="h-28 overflow-y-auto font-mono-tech text-[10px] leading-relaxed space-y-1 text-slate-300 pr-1">
+                <div class="text-emerald-400">[SYS] SENTRY FCS ONLINE - 72MHz BARE-METAL</div>
+                <div class="text-slate-400">[INIT] TIM2 PWM 50Hz | TIM3 1MHz CAPTURE READY</div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Aesthetic Signature Overlay -->
+    <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center pointer-events-none opacity-90">
+        <span class="text-[9px] font-mono-tech tracking-[0.35em] text-emerald-400/70 mb-0.5">SYSTEM ARCHITECT</span>
+        <span class="text-sm md:text-base font-bold font-mono-tech text-white astra-slogan">/// Muzammil Maqsood aka ASTRA ZOMBATER ///</span>
+    </div>
+
+    <!-- Briefing HUD (Exploded View Overlay) -->
+    <div id="briefing-hud" class="fixed inset-0 z-[50] pointer-events-none hidden flex-col">
+        <div class="p-4 sm:p-8 flex justify-between items-start pointer-events-auto">
+            <button id="btn-exit-briefing" class="hud-panel px-4 py-2.5 text-xs sm:text-sm text-emerald-400 font-mono-tech rounded-xl hover:bg-emerald-400/20 border-emerald-400/40 transition shadow-lg">
+                &larr; BACK TO SIMULATION
+            </button>
+            <button id="btn-toggle-explode" class="hud-panel px-5 py-2.5 text-xs sm:text-sm text-white font-bold font-mono-tech rounded-xl bg-sky-500/20 hover:bg-sky-500/40 border-sky-500/50 transition shadow-[0_0_15px_rgba(14,165,233,0.4)]">
+                EXPLODE / ASSEMBLE
+            </button>
+        </div>
+        
+        <div class="mt-auto mb-16 mx-auto w-11/12 max-w-2xl hud-panel p-6 sm:p-8 rounded-2xl pointer-events-auto border-sky-500/50 transform transition-all duration-300 scale-95 opacity-0 backdrop-blur-xl bg-black/60 shadow-[0_0_30px_rgba(14,165,233,0.2)]" id="briefing-info-panel">
+            <div class="flex items-center gap-3 mb-3">
+                <div class="w-3 h-3 rounded-full bg-sky-400 animate-pulse"></div>
+                <h2 id="briefing-title" class="text-xl sm:text-3xl font-bold text-sky-400 font-mono-tech uppercase tracking-wide">Component Analyzer</h2>
+            </div>
+            <p id="briefing-desc" class="text-slate-200 text-sm sm:text-base leading-relaxed font-inter">
+                Click on any part of the 3D model above to learn how it works!
+            </p>
+        </div>
+        <!-- Custom briefing footer -->
+        <style>
+            .aura-line { height: 1px; width: min(440px, 90%); margin: 0 auto 6px;
+                background: linear-gradient(90deg, transparent, #00ff88, #38bdf8, #00ff88, transparent);
+                box-shadow: 0 0 12px rgba(0, 255, 136, 0.8); }
+            .aura-chip { border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 6px; padding: 2px 8px;
+                background: rgba(11, 16, 22, 0.8); box-shadow: inset 0 0 8px rgba(56, 189, 248, 0.12); white-space: nowrap; }
+            .aura-sign { background: linear-gradient(90deg, #00ff88, #ffffff, #38bdf8, #ffffff, #00ff88);
+                background-size: 200% auto; -webkit-background-clip: text; background-clip: text; color: transparent;
+                filter: drop-shadow(0 0 8px rgba(0, 255, 136, 0.7)); animation: aura-shine 4s linear infinite; }
+            @keyframes aura-shine { to { background-position: 200% center; } }
+        </style>
+        <footer class="absolute bottom-3 left-0 right-0 text-center px-3 pointer-events-none font-mono-tech">
+            <div class="aura-line"></div>
+            <p class="text-[10px] sm:text-xs font-bold tracking-[0.3em] text-emerald-400 uppercase mb-1.5">
+                ◢ Group 1 • Microprocessor Systems ◣
+            </p>
+            <div class="flex flex-wrap justify-center gap-1.5 text-[9px] sm:text-[11px] text-slate-200 mb-2">
+                <span class="aura-chip">Muzammil Maqsood <b class="text-sky-400">2024ee663</b></span>
+                <span class="aura-chip">Muhammad Asif <b class="text-sky-400">2024ee66</b></span>
+                <span class="aura-chip">Ahmad Aziz <b class="text-sky-400">2024ee66</b></span>
+                <span class="aura-chip">Muhammad Raheel <b class="text-sky-400">2024ee66</b></span>
+            </div>
+            <p class="aura-sign text-[11px] sm:text-base font-bold tracking-wide">
+                //(ʘ ͜ʖ ʘ)\\ 2024ee663 &copy; Muzammil Maqsood (ASTRA ZOMBATER) //( ͡~ ͜ʖ ͡°)\\
+            </p>
+        </footer>
+    </div>
+
+    <script>
+        /**
+         * STM32F103C8T6 Autonomous 2-Axis Pan-Tilt Ultrasonic Laser Sentry Turret
+         * 3D WebGL Digital Twin & Exact Firmware State Machine Simulation
+         * Scale: 1.0 Three.js World Unit = 10 cm (4.0 units = 40 cm engagement threshold)
+         */
+
+        // ==========================================
+        // 1. GLOBAL SIMULATION STATE & STM32 MIRROR
+        // ==========================================
+        const STATES = {
+            PATROL: 'STATE_PATROL',
+            VERIFY: 'STATE_VERIFY',
+            ENGAGE: 'STATE_ENGAGE',
+            COOLDOWN: 'STATE_COOLDOWN'
+        };
+
+        // Application Modes
+        let appMode = 'SIMULATION'; // 'SIMULATION' or 'BRIEFING'
+        let isExploded = false;
+        let simulationGroup, briefingGroup;
+        const briefingParts = [];
+
+        const sim = {
+            state: STATES.PATROL,
+            panDeg: 90,               // 15° to 165° (90° is dead ahead along +Z)
+            tiltDeg: 0,               // -20° (down) to +45° (up)
+            panDir: 1,
+            sweepSpeed: 1.0,
+            engageThresholdCm: 40,
+            confirmHits: 0,
+            verifyTimer: 0,
+            cooldownTimer: 0,
+            measuredDistCm: 999,
+            targetInCone: false,
+            laserOn: false,
+            buzzerOn: false,
+            audioEnabled: false,
+            manualMode: false,
+            manualLaserHeld: false,
+            autoMoveTarget: false,
+            autoMovePhase: 0,
+            isDestroyed: false,
+            targetHealth: 100,
+            // Simulated STM32 hardware registers
+            registers: {
+                ccr1: 1500,
+                ccr2: 1500,
+                tim3_cnt: 0,
+                gpiob_odr: 0x0000
+            }
+        };
+
+        // Visual Explosion State
+        let explosionParticles = null;
+        let explosionTime = 0;
+        let explosionActive = false;
+        let explosionVelocities = [];
+
+        // Web Audio API Synthesizer for Piezo Buzzer
+        let audioCtx = null;
+        function playBuzzerTone(freq = 1400, duration = 0.08, type = 'square') {
+            if (!sim.audioEnabled) return;
+            try {
+                if (!audioCtx) {
+                    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+
+                gain.gain.setValueAtTime(0.06, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + duration);
+            } catch (e) {
+                // Ignore audio context restrictions if not yet interacted
+            }
+        }
+
+        // Serial Terminal Logging Helper
+        const uartLogEl = document.getElementById('uart-log');
+        function logUART(text, colorClass = 'text-slate-300') {
+            const line = document.createElement('div');
+            line.className = colorClass;
+            const now = new Date();
+            const ts = `${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}.${String(Math.floor(now.getMilliseconds() / 100))}`;
+            line.textContent = `[${ts}] ${text}`;
+            uartLogEl.appendChild(line);
+            if (uartLogEl.children.length > 60) {
+                uartLogEl.removeChild(uartLogEl.firstChild);
+            }
+            uartLogEl.scrollTop = uartLogEl.scrollHeight;
+        }
+
+        // ==========================================
+        // 2. THREE.JS SCENE, LIGHTING & ARENA SETUP
+        // ==========================================
+        let scene, camera, renderer;
+        let yawGroup, pitchGroup, sensorHeadGroup;
+        let acousticConeMesh, acousticConeMat;
+        let laserBeamMesh, laserImpactMesh;
+        let targetGroup, targetCoreMesh, targetRingMesh, targetDropLine, targetShadowRing;
+        let thresholdRingMesh;
+
+        // Camera spherical orbit state
+        const camOrbit = {
+            theta: 0.55,      // Horizontal angle
+            phi: 0.92,        // Polar angle from Y
+            radius: 10.5,     // Distance from origin
+            target: new THREE.Vector3(0, 1.1, 1.5),
+            isDraggingCam: false,
+            isDraggingTarget: false,
+            prevMouse: { x: 0, y: 0 }
+        };
+
+        const raycaster = new THREE.Raycaster();
+        const mouseNDC = new THREE.Vector2();
+        const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.3);
+        const keysPressed = {};
+
+        function initThreeScene() {
+            const container = document.getElementById('canvas-container');
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x070a0d);
+            scene.fog = new THREE.FogExp2(0x070a0d, 0.032);
+
+            camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 100);
+            updateCameraPosition();
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            // Tactical Three-Point Lighting
+            const ambientLight = new THREE.AmbientLight(0x283845, 1.4);
+            scene.add(ambientLight);
+
+            const keyLight = new THREE.DirectionalLight(0xdff5ff, 1.5);
+            keyLight.position.set(6, 12, 8);
+            keyLight.castShadow = true;
+            keyLight.shadow.mapSize.width = 1024;
+            keyLight.shadow.mapSize.height = 1024;
+            scene.add(keyLight);
+
+            const rimLight = new THREE.PointLight(0x00ff88, 0.9, 18);
+            rimLight.position.set(-5, 4, -4);
+            scene.add(rimLight);
+
+            // Container for active sim to allow easy toggling
+            simulationGroup = new THREE.Group();
+            scene.add(simulationGroup);
+
+            buildTacticalArena();
+            buildTurretHierarchy();
+            buildIntruderTarget();
+            buildBriefingModels();
+            setupEventListeners();
+        }
+
+        // Build Tactical Grid Floor & Calibrated Distance Rings (10cm - 60cm)
+        function buildTacticalArena() {
+            // Dark reflective floor plane
+            const floorGeo = new THREE.PlaneGeometry(36, 36);
+            const floorMat = new THREE.MeshStandardMaterial({
+                color: 0x090d12,
+                roughness: 0.75,
+                metalness: 0.25
+            });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            simulationGroup.add(floor);
+
+            // Subtle technical grid
+            const grid = new THREE.GridHelper(24, 24, 0x133829, 0x0d1b24);
+            grid.position.y = 0.005;
+            simulationGroup.add(grid);
+
+            // Range Rings (10cm = 1.0 unit, 20cm = 2.0, 30cm = 3.0, 50cm = 5.0, 60cm = 6.0)
+            const ringRadii = [1.0, 2.0, 3.0, 5.0, 6.0];
+            ringRadii.forEach((r) => {
+                const ringGeo = new THREE.RingGeometry(r - 0.018, r + 0.018, 96, 1, 0, Math.PI);
+                const ringMat = new THREE.MeshBasicMaterial({
+                    color: 0x00ff88,
+                    transparent: true,
+                    opacity: 0.22,
+                    side: THREE.DoubleSide
+                });
+                const ring = new THREE.Mesh(ringGeo, ringMat);
+                ring.rotation.x = -Math.PI / 2;
+                ring.position.y = 0.01;
+                simulationGroup.add(ring);
+            });
+
+            // Dynamic Engagement Threshold Ring (Default 40cm = 4.0 units)
+            const threshGeo = new THREE.RingGeometry(3.96, 4.04, 96, 1, 0, Math.PI);
+            const threshMat = new THREE.MeshBasicMaterial({
+                color: 0xff2a4b,
+                transparent: true,
+                opacity: 0.65,
+                side: THREE.DoubleSide
+            });
+            thresholdRingMesh = new THREE.Mesh(threshGeo, threshMat);
+            thresholdRingMesh.rotation.x = -Math.PI / 2;
+            thresholdRingMesh.position.y = 0.015;
+            simulationGroup.add(thresholdRingMesh);
+
+            // Forward 0°/90° centerline marker
+            const lineGeo = new THREE.BufferGeometry().setFromPoints([
+                new THREE.Vector3(0, 0.012, 0),
+                new THREE.Vector3(0, 0.012, 6.2)
+            ]);
+            const lineMat = new THREE.LineBasicMaterial({ color: 0x00ff88, transparent: true, opacity: 0.35 });
+            simulationGroup.add(new THREE.Line(lineGeo, lineMat));
+        }
+
+        // Turret shape materials & geometry helpers
+        // Materials
+        const matAnodizedBlack = new THREE.MeshStandardMaterial({ color: 0x1e2126, roughness: 0.38, metalness: 0.65 });
+        const matDarkPlastic = new THREE.MeshStandardMaterial({ color: 0x141619, roughness: 0.55, metalness: 0.15 });
+        const matBluePCB = new THREE.MeshStandardMaterial({ color: 0x165396, roughness: 0.35, metalness: 0.25 });
+        const matBlackPCB = new THREE.MeshStandardMaterial({ color: 0x121417, roughness: 0.4, metalness: 0.3 });
+        const matServoBlue = new THREE.MeshPhysicalMaterial({ color: 0x1d4ed8, roughness: 0.22, metalness: 0.05, transparent: true, opacity: 0.86 });
+        const matBrushedAluminum = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.25, metalness: 0.88 });
+        const matTransducerMesh = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.8, metalness: 0.4 });
+        const matBrass = new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.26, metalness: 0.9 });
+        const matWhitePlastic = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4, metalness: 0.05 });
+        const matICChip = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.5, metalness: 0.2 });
+
+        // Geometry Helpers
+        function makeBox(w, h, d, mat, x = 0, y = 0, z = 0) {
+          const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+          mesh.position.set(x, y, z);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          return mesh;
+        }
+
+        function makeCyl(rTop, rBot, h, segs, mat, x = 0, y = 0, z = 0) {
+          const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, segs), mat);
+          mesh.position.set(x, y, z);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          return mesh;
+        }
+
+        function createRibbonCable(pointsArray, wireColors = [0xdc2626, 0xea580c, 0xeab308, 0x16a34a, 0x2563eb]) {
+          const group = new THREE.Group();
+          const wireRadius = 0.042;
+          const spacing = wireRadius * 2.05;
+
+          wireColors.forEach((col, idx) => {
+            const offset = (idx - (wireColors.length - 1) / 2) * spacing;
+            const offsetPoints = pointsArray.map(p => new THREE.Vector3(p.x + offset, p.y, p.z + offset * 0.35));
+            const curve = new THREE.CatmullRomCurve3(offsetPoints);
+            const geo = new THREE.TubeGeometry(curve, 32, wireRadius, 8, false);
+            const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.45, metalness: 0.1 });
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.castShadow = true;
+            group.add(mesh);
+          });
+
+          const connGeo = new THREE.BoxGeometry(wireColors.length * spacing + 0.06, 0.36, 0.16);
+          const startConn = new THREE.Mesh(connGeo, matDarkPlastic);
+          startConn.position.copy(pointsArray[0]);
+          group.add(startConn);
+
+          const endConn = new THREE.Mesh(connGeo, matDarkPlastic);
+          endConn.position.copy(pointsArray[pointsArray.length - 1]);
+          group.add(endConn);
+
+          return group;
+        }
+
+        // Scale from turret design units to simulation units (1.0 = 10 cm)
+        const S = 0.4;
+
+        // Harness from the base to the moving head: re-shaped as the turret pans / tilts
+        let headCableParent = null;
+        let turretRefs = null;   // component handles, reused by the Project Briefing
+        let headCable = null;
+        let headCablePose = '';
+
+        function updateHeadCable() {
+            const pose = `${yawGroup.rotation.y.toFixed(3)},${pitchGroup.rotation.x.toFixed(3)}`;
+            if (!headCableParent || pose === headCablePose) return;
+            headCablePose = pose;
+
+            if (headCable) {
+                headCableParent.remove(headCable);
+                headCable.children.forEach(m => m.geometry.dispose());
+            }
+
+            const yawAxis = new THREE.Vector3(-0.35, 0, -0.2);
+            const pitchAxis = new THREE.Vector3(-0.35, 3.06, -0.2);
+            const xAxis = new THREE.Vector3(1, 0, 0);
+            const yAxis = new THREE.Vector3(0, 1, 0);
+
+            // Each point follows the head by a weight: 0 = fixed to base, 1 = fixed to head
+            const points = [
+                [-2.35, 0.74, 0.85, 0],
+                [-2.75, 2.35, 0.45, 0.25],
+                [-2.45, 4.15, -0.25, 0.75],
+                [-1.35, 4.65, -0.45, 1]
+            ].map(([x, y, z, w]) => {
+                const rest = new THREE.Vector3(x, y, z);
+                const moved = rest.clone()
+                    .sub(pitchAxis).applyAxisAngle(xAxis, pitchGroup.rotation.x).add(pitchAxis)
+                    .sub(yawAxis).applyAxisAngle(yAxis, yawGroup.rotation.y).add(yawAxis);
+                return rest.lerp(moved, w);
+            });
+
+            headCable = createRibbonCable(points, [0x16a34a, 0xeab308, 0xea580c, 0xdc2626]);
+            headCableParent.add(headCable);
+        }
+
+        // Build Hierarchical 2-DOF Pan-Tilt Turret
+        function buildTurretHierarchy() {
+            // Stationary base, shifted so the pan axis sits at the arena origin
+            const baseMesh = new THREE.Group();
+            baseMesh.scale.setScalar(S);
+            baseMesh.position.set(0.35 * S, 0, 0.2 * S);
+            simulationGroup.add(baseMesh);
+
+          // 1. Matte Black Square Base Plate + Rubber Feet + Corner Bores
+          const baseWidth = 6.8;
+          const baseDepth = 6.8;
+          const baseHeight = 0.42;
+          baseMesh.add(makeBox(baseWidth, baseHeight, baseDepth, matAnodizedBlack, 0, baseHeight / 2 + 0.12, 0));
+
+          [[-2.95, -2.95], [2.95, -2.95], [-2.95, 2.95], [2.95, 2.95]].forEach(([cx, cz]) => {
+            baseMesh.add(makeCyl(0.28, 0.32, 0.14, 16, matDarkPlastic, cx, 0.07, cz));
+            baseMesh.add(makeCyl(0.16, 0.16, 0.02, 16, matDarkPlastic, cx, baseHeight + 0.125, cz));
+          });
+
+          // Fixed Central Pedestal Mount
+          baseMesh.add(makeBox(2.4, 0.18, 2.4, matAnodizedBlack, -0.35, baseHeight + 0.21, -0.2));
+          baseMesh.add(makeCyl(0.75, 0.85, 0.55, 24, matDarkPlastic, -0.35, baseHeight + 0.52, -0.2));
+
+          // 2. Right-Side Microcontroller PCB + USB Cable
+          const mcuGroup = new THREE.Group();
+          mcuGroup.position.set(1.85, baseHeight + 0.28, -0.55);
+          baseMesh.add(mcuGroup);
+
+          mcuGroup.add(makeBox(2.5, 0.12, 1.15, matBluePCB, 0, 0, 0));
+          [[-1.05, -0.45], [1.05, -0.45], [-1.05, 0.45], [1.05, 0.45]].forEach(([sx, sz]) => {
+            mcuGroup.add(makeCyl(0.08, 0.08, 0.18, 10, matBrass, sx, -0.1, sz));
+          });
+
+          const mcuChip = makeBox(0.52, 0.08, 0.52, matICChip, -0.1, 0.09, 0);
+          mcuChip.rotation.y = Math.PI / 4;
+          mcuGroup.add(mcuChip);
+
+          for (let i = -0.9; i <= 0.75; i += 0.18) {
+            mcuGroup.add(makeBox(0.1, 0.22, 0.1, matDarkPlastic, i, 0.15, -0.46));
+            mcuGroup.add(makeBox(0.1, 0.22, 0.1, matDarkPlastic, i, 0.15, 0.46));
+            mcuGroup.add(makeCyl(0.015, 0.015, 0.16, 6, matBrushedAluminum, i, 0.28, -0.46));
+            mcuGroup.add(makeCyl(0.015, 0.015, 0.16, 6, matBrushedAluminum, i, 0.28, 0.46));
+          }
+
+          mcuGroup.add(makeBox(0.45, 0.24, 0.42, matBrushedAluminum, 1.18, 0.14, 0));
+          mcuGroup.add(makeBox(1.15, 0.36, 0.56, matDarkPlastic, 1.92, 0.14, 0));
+          const usbStrainRelief = makeCyl(0.14, 0.18, 0.45, 12, matDarkPlastic, 2.65, 0.14, 0);
+          usbStrainRelief.rotation.z = Math.PI / 2;
+          mcuGroup.add(usbStrainRelief);
+
+          const usbCableCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(2.8, 0.14, 0),
+            new THREE.Vector3(4.5, -0.05, 0.1),
+            new THREE.Vector3(7.0, -0.35, 0.35),
+            new THREE.Vector3(11.0, -0.42, 0.5)
+          ]);
+          const usbCable = new THREE.Mesh(new THREE.TubeGeometry(usbCableCurve, 24, 0.11, 10, false), matDarkPlastic);
+          usbCable.castShadow = true;
+            usbCable.name = 'usb-cable';
+          mcuGroup.add(usbCable);
+
+          // 3. Front-Right Buzzer & Buck Converter Sub-Board
+          const powerAudioGroup = new THREE.Group();
+          powerAudioGroup.position.set(1.75, baseHeight + 0.22, 1.75);
+          baseMesh.add(powerAudioGroup);
+
+          powerAudioGroup.add(makeBox(1.65, 0.1, 1.05, matBluePCB, 0, 0, 0));
+          powerAudioGroup.add(makeCyl(0.36, 0.36, 0.46, 24, matDarkPlastic, -0.25, 0.28, 0.05));
+          powerAudioGroup.add(makeCyl(0.08, 0.08, 0.02, 12, matICChip, -0.25, 0.515, 0.05));
+          powerAudioGroup.add(makeCyl(0.22, 0.22, 0.52, 20, matBrushedAluminum, 0.42, 0.31, -0.18));
+          powerAudioGroup.add(makeBox(0.36, 0.22, 0.36, matICChip, 0.42, 0.16, 0.25));
+
+          // 4. Pan-Axis Bracket & SG90 Micro Servo (Yaw Group)
+          yawGroup = new THREE.Group();
+          yawGroup.position.set(0, (baseHeight + 0.82) * S, 0);
+          simulationGroup.add(yawGroup);
+          const yawPivot = new THREE.Group();
+          yawPivot.scale.setScalar(S);
+          yawGroup.add(yawPivot);
+
+          yawPivot.add(makeBox(2.2, 0.18, 2.1, matAnodizedBlack, 0, 0.09, 0));
+
+          const armHeight = 1.95;
+          yawPivot.add(makeBox(0.22, armHeight, 1.15, matAnodizedBlack, -0.98, armHeight / 2 + 0.18, 0));
+          yawPivot.add(makeBox(0.22, armHeight, 1.15, matAnodizedBlack, 0.98, armHeight / 2 + 0.18, 0));
+
+          const leftBolt = makeCyl(0.24, 0.24, 0.16, 18, matDarkPlastic, -1.14, 1.82, 0);
+          leftBolt.rotation.z = Math.PI / 2;
+          const rightBolt = makeCyl(0.24, 0.24, 0.16, 18, matDarkPlastic, 1.14, 1.82, 0);
+          rightBolt.rotation.z = Math.PI / 2;
+          yawPivot.add(leftBolt, rightBolt);
+
+          // SG90 Servo inside U-bracket
+          const servoGroup = new THREE.Group();
+          servoGroup.position.set(0.05, 0.85, 0.05);
+          yawPivot.add(servoGroup);
+
+          servoGroup.add(makeBox(0.76, 1.12, 1.38, matServoBlue, 0, 0, 0));
+          servoGroup.add(makeBox(0.76, 0.1, 1.85, matServoBlue, 0, 0.24, 0));
+          servoGroup.add(makeCyl(0.32, 0.32, 0.22, 18, matServoBlue, 0, 0.65, 0.32));
+          servoGroup.add(makeCyl(0.12, 0.12, 0.18, 14, matWhitePlastic, 0, 0.82, 0.32));
+          servoGroup.add(makeBox(0.18, 0.08, 0.68, matWhitePlastic, 0, 0.92, 0.42));
+          servoGroup.add(makeBox(0.02, 0.48, 0.82, new THREE.MeshStandardMaterial({ color: 0x1e293b }), 0.385, -0.05, 0));
+
+          // 5. Tilt-Axis Top Deck, HC-SR04 Ultrasonic Sensor & Brass Laser Module (Pitch Group)
+          pitchGroup = new THREE.Group();
+          pitchGroup.position.set(0, 1.82 * S, 0);
+          yawGroup.add(pitchGroup);
+          sensorHeadGroup = new THREE.Group();
+          pitchGroup.add(sensorHeadGroup);
+          const pitchPivot = new THREE.Group();
+          pitchPivot.scale.setScalar(S);
+          sensorHeadGroup.add(pitchPivot);
+
+          pitchPivot.add(makeBox(1.68, 0.55, 0.95, matDarkPlastic, 0, 0.05, 0));
+          pitchPivot.add(makeBox(2.45, 0.22, 2.85, matAnodizedBlack, 0, 0.55, 0.15));
+
+          // HC-SR04 Ultrasonic Module
+          const sr04Group = new THREE.Group();
+          sr04Group.position.set(0, 1.25, 1.48);
+          pitchPivot.add(sr04Group);
+
+          sr04Group.add(makeBox(2.15, 1.05, 0.28, matAnodizedBlack, 0, -0.08, -0.18));
+          sr04Group.add(makeBox(2.35, 1.05, 0.1, matBluePCB, 0, 0.05, 0));
+
+          [-0.64, 0.64].forEach(tx => {
+            const barrel = makeCyl(0.42, 0.42, 0.62, 28, matBrushedAluminum, tx, 0.05, 0.34);
+            barrel.rotation.x = Math.PI / 2;
+            sr04Group.add(barrel);
+
+            const meshCenter = makeCyl(0.32, 0.32, 0.04, 24, matTransducerMesh, tx, 0.05, 0.64);
+            meshCenter.rotation.x = Math.PI / 2;
+            sr04Group.add(meshCenter);
+          });
+
+          sr04Group.add(makeBox(0.42, 0.16, 0.18, matBrushedAluminum, 0, 0.44, 0.12));
+          sr04Group.add(makeBox(0.68, 0.36, 0.18, matDarkPlastic, 0, -0.62, 0.06));
+
+          // Elevated Brass Laser Diode Module (Lifted above HC-SR04 line-of-sight)
+          const laserMountGroup = new THREE.Group();
+          laserMountGroup.position.set(-0.55, 2.05, -0.25);
+          pitchPivot.add(laserMountGroup);
+
+          // Anodized Riser Tower connecting top deck to elevated laser platform
+          laserMountGroup.add(makeBox(0.85, 1.32, 1.05, matAnodizedBlack, 0, -0.71, -0.05));
+          laserMountGroup.add(makeBox(1.25, 0.12, 1.45, matAnodizedBlack, 0, -0.06, 0));
+
+          laserMountGroup.add(makeBox(1.15, 0.1, 1.45, matBlackPCB, 0, 0.05, 0));
+          laserMountGroup.add(makeBox(0.14, 0.85, 1.35, matAnodizedBlack, 0.58, 0.40, 0));
+
+          const brassBarrel = makeCyl(0.24, 0.24, 1.15, 24, matBrass, -0.05, 0.47, 0.18);
+          brassBarrel.rotation.x = Math.PI / 2;
+          laserMountGroup.add(brassBarrel);
+
+          const laserLens = makeCyl(0.09, 0.09, 0.04, 16, new THREE.MeshBasicMaterial({ color: 0xff2222 }), -0.05, 0.47, 0.76);
+          laserLens.rotation.x = Math.PI / 2;
+          laserMountGroup.add(laserLens);
+
+          // 6. Multi-Colored Jumper Wire Harnesses
+          headCableParent = baseMesh;
+          updateHeadCable();
+
+          baseMesh.add(createRibbonCable([
+            new THREE.Vector3(0.85, baseHeight + 0.3, 1.85),
+            new THREE.Vector3(-0.65, baseHeight + 0.26, 2.05),
+            new THREE.Vector3(-1.85, baseHeight + 0.35, 0.95),
+            new THREE.Vector3(-1.65, 1.45, -0.25)
+          ], [0x2563eb, 0x16a34a, 0xeab308, 0xdc2626]));
+
+          baseMesh.add(createRibbonCable([
+            new THREE.Vector3(1.15, baseHeight + 0.55, -0.95),
+            new THREE.Vector3(1.65, 1.65, -1.25),
+            new THREE.Vector3(2.35, 1.55, -0.95),
+            new THREE.Vector3(2.45, baseHeight + 0.55, -0.95)
+          ], [0x16a34a, 0xea580c, 0xdc2626]));
+
+            // 4. Translucent Volumetric 15° Ultrasonic Detection Cone
+            // Cone length = 6.0 units (60 cm), half-angle = 7.5° -> radius = 6.0 * tan(7.5°) ≈ 0.79
+            const coneLen = 6.0;
+            const coneRadius = coneLen * Math.tan(THREE.MathUtils.degToRad(7.5));
+            const coneGeo = new THREE.ConeGeometry(coneRadius, coneLen, 32, 1, true);
+            // Align cone apex at origin (0,0,0) pointing along +Z
+            coneGeo.translate(0, -coneLen / 2, 0);
+            coneGeo.rotateX(-Math.PI / 2);
+
+            acousticConeMat = new THREE.MeshBasicMaterial({
+                color: 0x00ff88,
+                transparent: true,
+                opacity: 0.14,
+                side: THREE.DoubleSide,
+                depthWrite: false
+            });
+            acousticConeMesh = new THREE.Mesh(coneGeo, acousticConeMat);
+            acousticConeMesh.position.set(0, 1.25 * S, 2.14 * S);
+            sensorHeadGroup.add(acousticConeMesh);
+
+            // 5. Glowing 650nm Laser Beam & Target Impact Point
+            const beamGeo = new THREE.CylinderGeometry(0.016, 0.016, 1, 8);
+            beamGeo.translate(0, 0.5, 0);
+            beamGeo.rotateX(Math.PI / 2);
+            const beamMat = new THREE.MeshBasicMaterial({
+                color: 0xff1e42,
+                transparent: true,
+                opacity: 0.92
+            });
+            laserBeamMesh = new THREE.Mesh(beamGeo, beamMat);
+            laserBeamMesh.position.set(-0.6 * S, 2.52 * S, 0.51 * S);
+            laserBeamMesh.visible = false;
+            sensorHeadGroup.add(laserBeamMesh);
+
+            // Glowing laser dot on target impact
+            laserImpactMesh = new THREE.Mesh(
+                new THREE.SphereGeometry(0.075, 16, 16),
+                new THREE.MeshBasicMaterial({ color: 0xff4d6d })
+            );
+            laserImpactMesh.visible = false;
+            simulationGroup.add(laserImpactMesh);
+
+            turretRefs = { baseMesh, yawPivot, pitchPivot, mcuGroup, powerAudioGroup, servoGroup, sr04Group, laserMountGroup };
+        }
+
+        // Build Movable 3D Tactical Intruder Drone Target
+        function buildIntruderTarget() {
+            targetGroup = new THREE.Group();
+            // Start just outside engagement zone at 48cm (4.8 units)
+            targetGroup.position.set(1.4, 1.35, 4.4);
+            simulationGroup.add(targetGroup);
+
+            // Central armored core
+            const coreGeo = new THREE.OctahedronGeometry(0.32, 1);
+            const coreMat = new THREE.MeshStandardMaterial({
+                color: 0xff2a4b,
+                emissive: 0x4a0814,
+                roughness: 0.3,
+                metalness: 0.6
+            });
+            targetCoreMesh = new THREE.Mesh(coreGeo, coreMat);
+            targetCoreMesh.castShadow = true;
+            targetGroup.add(targetCoreMesh);
+
+            // Rotating tactical gimbal ring around target
+            const ringGeo = new THREE.TorusGeometry(0.46, 0.025, 12, 36);
+            const ringMat = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
+            targetRingMesh = new THREE.Mesh(ringGeo, ringMat);
+            targetRingMesh.rotation.x = Math.PI / 2;
+            targetGroup.add(targetRingMesh);
+
+            // Ground projection stem + floor ring for clear spatial depth perception
+            const stemGeo = new THREE.BufferGeometry().setFromPoints([
+                new THREE.Vector3(0, 0, 0),
+                new THREE.Vector3(0, -1.35, 0)
+            ]);
+            targetDropLine = new THREE.Line(
+                stemGeo,
+                new THREE.LineBasicMaterial({ color: 0xffaa00, transparent: true, opacity: 0.45 })
+            );
+            simulationGroup.add(targetDropLine);
+
+            targetShadowRing = new THREE.Mesh(
+                new THREE.RingGeometry(0.28, 0.36, 32),
+                new THREE.MeshBasicMaterial({ color: 0xffaa00, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
+            );
+            targetShadowRing.rotation.x = -Math.PI / 2;
+            targetShadowRing.position.y = 0.02;
+            simulationGroup.add(targetShadowRing);
+        }
+
+        // Build 3D Exploded Briefing Models from the real turret parts
+        let selectedPart = null;
+        const briefingScenery = [];   // shown for context, not clickable
+
+        function buildBriefingModels() {
+            briefingGroup = new THREE.Group();
+            briefingGroup.visible = false;
+            briefingGroup.scale.setScalar(1.9);
+            scene.add(briefingGroup);
+
+            // Extra studio light so dark parts read clearly (only active in briefing mode)
+            const fill = new THREE.HemisphereLight(0xffffff, 0x475569, 1.5);
+            briefingGroup.add(fill);
+
+            const r = turretRefs;
+            simulationGroup.updateMatrixWorld(true);
+
+            const meshesOf = (g) => g.children.filter(c => c.isMesh);
+            const wires = r.baseMesh.children.filter(c => c.isGroup && c !== r.mcuGroup && c !== r.powerAudioGroup);
+
+            function createPart(sources, offset, title, desc, label) {
+                const part = new THREE.Group();
+                sources.forEach(source => {
+                    const copy = source.clone(true);
+                    source.matrixWorld.decompose(copy.position, copy.quaternion, copy.scale);
+                    part.add(copy);
+                });
+
+                // Own materials per part, so one part can be highlighted at a time
+                part.traverse(m => {
+                    if (!m.isMesh) return;
+                    m.material = m.material.clone();
+                    m.userData.baseOpacity = m.material.opacity;
+                    m.userData.baseTransparent = m.material.transparent;
+                });
+
+                const box = new THREE.Box3().setFromObject(part);
+                part.userData = {
+                    center: box.getCenter(new THREE.Vector3()),
+                    radius: box.getSize(new THREE.Vector3()).length() / 2,
+                    assembledPos: new THREE.Vector3(0, 0, 0),
+                    explodedPos: new THREE.Vector3(...offset),
+                    title, desc, label
+                };
+                briefingGroup.add(part);
+                (title ? briefingParts : briefingScenery).push(part);
+                return part;
+            }
+
+            // Split the shared boards of the turret model into the listed components
+            const mcu = r.mcuGroup.children;
+            const isUsbLead = m => m.name === 'usb-cable' || m.position.x > 1.5;
+            const power = r.powerAudioGroup.children;   // [PCB, buzzer, buzzer cap, capacitor, chip]
+            const buzzer = [power[1], power[2]];
+
+            createPart(mcu.filter(m => !isUsbLead(m)), [1.9, 0.45, -0.1],
+                "STM32F103C8T6 (Blue Pill) + ST-Link V2",
+                "The brain: a 32-bit ARM Cortex-M3 running at 72 MHz. It reads the sensor and tells the motors, laser and buzzer what to do. The ST-Link V2 is the debugger used to load and test the code.",
+                "STM32");
+
+            createPart([...meshesOf(r.yawPivot), ...meshesOf(r.pitchPivot), r.servoGroup], [-1.4, 0.5, -0.2],
+                "Pan-Tilt Bracket Kit + 2x SG90 Servos",
+                "The 2-DOF gimbal. One servo turns the head left and right (azimuth) and the other tilts it up and down (elevation), while the bracket holds everything steady.",
+                "PAN-TILT");
+
+            createPart([r.sr04Group], [-0.2, 0.55, 1.6],
+                "HC-SR04 Ultrasonic Sensor",
+                "The range finder. Just like a bat, it sends out a high-pitched sound pulse and times the echo to work out the distance to the target.",
+                "HC-SR04");
+
+            createPart([r.laserMountGroup], [-0.3, 0.8, -0.3],
+                "5V Red Laser Diode Module",
+                "The target designator and simulated weapon. Once the turret locks on, this red beam marks the target.",
+                "LASER");
+
+            createPart(buzzer, [0.7, 0.7, 1.4],
+                "Piezo Buzzer & Indicator LEDs",
+                "The alert system. The buzzer beeps on lock-on, and the indicator LEDs show what the system is doing.",
+                "BUZZER");
+
+            createPart(power.filter(m => !buzzer.includes(m)), [1.5, -0.2, 1.3],
+                "LM2596 Buck Converter or 5V 2A Adapter",
+                "A clean power rail for the servos. It stops hungry motors from dragging the voltage down and resetting the microcontroller (brownout).",
+                "POWER");
+
+            const usb = createPart(mcu.filter(isUsbLead), [2.7, 0.45, -0.1],
+                "USB-to-TTL (FTDI or CH340) Cable",
+                "The link to your laptop. It carries live UART telemetry, such as angle and range, to a serial terminal.",
+                "USB-TTL");
+
+            // Shorten the long USB lead so it fits the briefing view
+            const lead = usb.getObjectByName('usb-cable');
+            lead.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+                new THREE.Vector3(2.8, 0.14, 0),
+                new THREE.Vector3(3.6, 0.04, 0.05),
+                new THREE.Vector3(4.3, -0.1, 0.2)
+            ]), 16, 0.11, 10, false);
+            const usbBox = new THREE.Box3().setFromObject(usb);
+            usb.userData.center = usbBox.getCenter(new THREE.Vector3());
+            usb.userData.radius = usbBox.getSize(new THREE.Vector3()).length() / 2;
+
+            createPart(meshesOf(r.baseMesh), [0, -0.55, 0]);
+            createPart(wires, [-1.5, 0.2, 1.2]);
+
+            // Quick-select buttons inside the info panel
+            const list = document.createElement('div');
+            list.className = 'flex flex-wrap gap-1.5 mt-3';
+            briefingParts.forEach(part => {
+                const btn = document.createElement('button');
+                btn.textContent = part.userData.label;
+                btn.className = 'px-2.5 py-1 text-[10px] sm:text-xs font-mono-tech rounded-lg border border-sky-500/40 text-sky-300 hover:bg-sky-500/20 transition';
+                btn.addEventListener('click', () => selectBriefingPart(part));
+                part.userData.button = btn;
+                list.appendChild(btn);
+            });
+            const panel = document.getElementById('briefing-info-panel');
+            panel.appendChild(list);
+
+            const close = document.createElement('button');
+            close.id = 'btn-close-part';
+            close.textContent = '✕';
+            close.className = 'absolute top-3 right-4 text-slate-400 hover:text-white text-lg';
+            close.addEventListener('click', () => selectBriefingPart(null));
+            panel.appendChild(close);
+            panel.classList.add('relative');
+            panel.style.display = 'none';
+        }
+
+        // Highlight one component (others fade); pass null to clear
+        function selectBriefingPart(part) {
+            selectedPart = part;
+            [...briefingParts, ...briefingScenery].forEach(p => {
+                const isSelected = p === part;
+                const faded = part !== null && !isSelected;
+                p.traverse(m => {
+                    if (!m.isMesh) return;
+                    const mat = m.material;
+                    mat.transparent = faded || m.userData.baseTransparent;
+                    mat.opacity = faded ? 0.18 : m.userData.baseOpacity;
+                    mat.depthWrite = !faded;
+                    if (mat.emissive) mat.emissive.setHex(isSelected ? 0x08141f : 0x000000);
+                    mat.needsUpdate = true;
+                });
+                if (p.userData.button) p.userData.button.classList.toggle('bg-sky-500/40', isSelected);
+            });
+
+            const panel = document.getElementById('briefing-info-panel');
+            if (!part) {
+                panel.style.display = 'none';
+                panel.classList.remove('scale-100', 'opacity-100');
+                panel.classList.add('scale-95', 'opacity-0');
+                return;
+            }
+            document.getElementById('briefing-title').textContent = part.userData.title;
+            document.getElementById('briefing-desc').textContent = part.userData.desc;
+            panel.style.display = '';
+            void panel.offsetWidth;   // restart the pop-in transition
+            panel.classList.remove('scale-95', 'opacity-0');
+            panel.classList.add('scale-100', 'opacity-100');
+        }
+
+        // Selected part flies to the front, above the info box; the rest stay in place
+        function animateBriefing(dt) {
+            if (!selectedPart) briefingGroup.rotation.y += 0.2 * dt;
+            briefingGroup.updateMatrixWorld(true);
+            camera.updateMatrixWorld();
+            const ease = Math.min(1, dt * 6);
+
+            [...briefingParts, ...briefingScenery].forEach(part => {
+                const data = part.userData;
+                let targetPos = isExploded ? data.explodedPos : data.assembledPos;
+                let targetScale = 1;
+
+                if (part === selectedPart) {
+                    const dist = camOrbit.radius * 0.55;
+                    const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * dist;
+                    const size = Math.min(halfH * 0.36, halfH * camera.aspect * 0.75);
+                    targetScale = size / (data.radius * briefingGroup.scale.x);
+
+                    const front = new THREE.Vector3(0, halfH * 0.42, -dist).applyMatrix4(camera.matrixWorld);
+                    targetPos = briefingGroup.worldToLocal(front)
+                        .sub(data.center.clone().multiplyScalar(targetScale));
+                }
+
+                part.position.lerp(targetPos, ease);
+                part.scale.setScalar(THREE.MathUtils.lerp(part.scale.x, targetScale, ease));
+            });
+        }
+
+        function pickBriefingPart() {
+            const hits = raycaster.intersectObjects(briefingParts, true);
+            if (hits.length === 0) return;
+            let obj = hits[0].object;
+            while (obj && !briefingParts.includes(obj)) obj = obj.parent;
+            if (obj) selectBriefingPart(obj);
+        }
+
+        // ==========================================
+        // 3. CAMERA ORBIT & 3D TARGET INTERACTION
+        // ==========================================
+        function updateCameraPosition() {
+            const x = camOrbit.target.x + camOrbit.radius * Math.sin(camOrbit.phi) * Math.sin(camOrbit.theta);
+            const y = camOrbit.target.y + camOrbit.radius * Math.cos(camOrbit.phi);
+            const z = camOrbit.target.z + camOrbit.radius * Math.sin(camOrbit.phi) * Math.cos(camOrbit.theta);
+            camera.position.set(x, Math.max(0.4, y), z);
+            camera.lookAt(camOrbit.target);
+        }
+
+        function updateMouseNDC(clientX, clientY) {
+            mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
+            mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+        }
+
+        function setupEventListeners() {
+            const dom = renderer.domElement;
+
+            // Pointer / Mouse Down
+            dom.addEventListener('mousedown', (e) => {
+                updateMouseNDC(e.clientX, e.clientY);
+                raycaster.setFromCamera(mouseNDC, camera);
+
+                if (appMode === 'BRIEFING') {
+                    pickBriefingPart();
+                    camOrbit.isDraggingCam = true;
+                    camOrbit.prevMouse = { x: e.clientX, y: e.clientY };
+                    return;
+                }
+
+                const hits = raycaster.intersectObjects(targetGroup.children, true);
+
+                if (hits.length > 0) {
+                    camOrbit.isDraggingTarget = true;
+                    sim.autoMoveTarget = false;
+                    document.getElementById('btn-auto-target').textContent = 'AUTO-DRONE: OFF';
+                    dragPlane.setFromNormalAndCoplanarPoint(
+                        new THREE.Vector3(0, 1, 0),
+                        targetGroup.position
+                    );
+                } else {
+                    camOrbit.isDraggingCam = true;
+                }
+                camOrbit.prevMouse = { x: e.clientX, y: e.clientY };
+            });
+
+            // Mouse Move
+            window.addEventListener('mousemove', (e) => {
+                if (camOrbit.isDraggingTarget) {
+                    updateMouseNDC(e.clientX, e.clientY);
+                    raycaster.setFromCamera(mouseNDC, camera);
+                    const intersectPt = new THREE.Vector3();
+                    if (raycaster.ray.intersectPlane(dragPlane, intersectPt)) {
+                        // Clamp target within arena bounds
+                        targetGroup.position.x = THREE.MathUtils.clamp(intersectPt.x, -6.5, 6.5);
+                        targetGroup.position.z = THREE.MathUtils.clamp(intersectPt.z, 0.6, 6.5);
+                    }
+                } else if (camOrbit.isDraggingCam) {
+                    const dx = e.clientX - camOrbit.prevMouse.x;
+                    const dy = e.clientY - camOrbit.prevMouse.y;
+                    camOrbit.theta -= dx * 0.007;
+                    camOrbit.phi = THREE.MathUtils.clamp(camOrbit.phi - dy * 0.007, 0.18, 1.48);
+                    updateCameraPosition();
+                    camOrbit.prevMouse = { x: e.clientX, y: e.clientY };
+                }
+            });
+
+            window.addEventListener('mouseup', () => {
+                camOrbit.isDraggingTarget = false;
+                camOrbit.isDraggingCam = false;
+            });
+
+            // Touch Support for Mobile/Tablet
+            dom.addEventListener('touchstart', (e) => {
+                if (e.touches.length === 1) {
+                    const t = e.touches[0];
+                    updateMouseNDC(t.clientX, t.clientY);
+                    raycaster.setFromCamera(mouseNDC, camera);
+
+                    if (appMode === 'BRIEFING') {
+                        pickBriefingPart();
+                        camOrbit.isDraggingCam = true;
+                        camOrbit.prevMouse = { x: t.clientX, y: t.clientY };
+                        return;
+                    }
+
+                    const hits = raycaster.intersectObjects(targetGroup.children, true);
+                    if (hits.length > 0) {
+                        camOrbit.isDraggingTarget = true;
+                        dragPlane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), targetGroup.position);
+                    } else {
+                        camOrbit.isDraggingCam = true;
+                    }
+                    camOrbit.prevMouse = { x: t.clientX, y: t.clientY };
+                }
+            }, { passive: true });
+
+            dom.addEventListener('touchmove', (e) => {
+                if (e.touches.length === 1) {
+                    const t = e.touches[0];
+                    if (camOrbit.isDraggingTarget) {
+                        updateMouseNDC(t.clientX, t.clientY);
+                        raycaster.setFromCamera(mouseNDC, camera);
+                        const pt = new THREE.Vector3();
+                        if (raycaster.ray.intersectPlane(dragPlane, pt)) {
+                            targetGroup.position.x = THREE.MathUtils.clamp(pt.x, -6.5, 6.5);
+                            targetGroup.position.z = THREE.MathUtils.clamp(pt.z, 0.6, 6.5);
+                        }
+                    } else if (camOrbit.isDraggingCam) {
+                        const dx = t.clientX - camOrbit.prevMouse.x;
+                        const dy = t.clientY - camOrbit.prevMouse.y;
+                        camOrbit.theta -= dx * 0.008;
+                        camOrbit.phi = THREE.MathUtils.clamp(camOrbit.phi - dy * 0.008, 0.18, 1.48);
+                        updateCameraPosition();
+                        camOrbit.prevMouse = { x: t.clientX, y: t.clientY };
+                    }
+                }
+            }, { passive: true });
+
+            dom.addEventListener('touchend', () => {
+                camOrbit.isDraggingTarget = false;
+                camOrbit.isDraggingCam = false;
+            });
+
+            // Keyboard Controls (WASD / Arrows / Q / E)
+            window.addEventListener('keydown', (e) => { keysPressed[e.code] = true; });
+            window.addEventListener('keyup', (e) => { keysPressed[e.code] = false; });
+
+            // Window Resize
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            // HUD Interactive Controls
+            document.getElementById('slider-threshold').addEventListener('input', (e) => {
+                sim.engageThresholdCm = parseInt(e.target.value, 10);
+                document.getElementById('lbl-threshold').textContent = `${sim.engageThresholdCm} cm`;
+                // Update 3D threshold ring radius (1 unit = 10cm)
+                const r = sim.engageThresholdCm / 10.0;
+                thresholdRingMesh.geometry.dispose();
+                thresholdRingMesh.geometry = new THREE.RingGeometry(r - 0.04, r + 0.04, 96, 1, 0, Math.PI);
+            });
+
+            document.getElementById('slider-speed').addEventListener('input', (e) => {
+                sim.sweepSpeed = parseFloat(e.target.value);
+                document.getElementById('lbl-speed').textContent = `${sim.sweepSpeed.toFixed(1)}x`;
+            });
+
+            document.getElementById('btn-spawn').addEventListener('click', () => {
+                // Reset Destruction State
+                sim.isDestroyed = false;
+                sim.cooldownTimer = 0;
+                sim.targetHealth = 100;
+                targetGroup.visible = true;
+                targetShadowRing.visible = true;
+                targetDropLine.visible = true;
+
+                // Place target randomly inside the active 30cm–36cm engagement envelope
+                const randDeg = THREE.MathUtils.randFloat(35, 145);
+                const rad = THREE.MathUtils.degToRad(randDeg - 90);
+                const distUnits = THREE.MathUtils.randFloat(2.2, Math.max(2.4, (sim.engageThresholdCm - 5) / 10));
+                targetGroup.position.set(
+                    Math.sin(rad) * distUnits,
+                    THREE.MathUtils.randFloat(0.8, 2.1),
+                    Math.cos(rad) * distUnits
+                );
+                logUART(`[SIM] INTRUDER SPAWNED AT SECTOR ${Math.round(randDeg)}°`, 'text-amber-300');
+            });
+
+            document.getElementById('btn-auto-target').addEventListener('click', (e) => {
+                sim.autoMoveTarget = !sim.autoMoveTarget;
+                e.target.textContent = sim.autoMoveTarget ? 'AUTO-DRONE: ON' : 'AUTO-DRONE: OFF';
+            });
+
+            document.getElementById('btn-manual-mode').addEventListener('click', (e) => {
+                sim.manualMode = !sim.manualMode;
+                const manBox = document.getElementById('manual-controls');
+                if (sim.manualMode) {
+                    e.target.textContent = 'MODE: MANUAL';
+                    manBox.classList.remove('hidden');
+                    logUART('[SYS] MANUAL FIRE-CONTROL OVERRIDE ENGAGED', 'text-sky-300');
+                } else {
+                    e.target.textContent = 'MODE: AUTONOMOUS';
+                    manBox.classList.add('hidden');
+                    sim.state = STATES.PATROL;
+                    sim.laserOn = false;
+                    logUART('[SYS] AUTONOMOUS RADAR PATROL RESUMED', 'text-emerald-400');
+                }
+            });
+
+            document.getElementById('slider-man-pan').addEventListener('input', (e) => {
+                sim.panDeg = parseFloat(e.target.value);
+                document.getElementById('lbl-man-pan').textContent = `${Math.round(sim.panDeg)}°`;
+            });
+
+            document.getElementById('slider-man-tilt').addEventListener('input', (e) => {
+                sim.tiltDeg = parseFloat(e.target.value);
+                document.getElementById('lbl-man-tilt').textContent = `${Math.round(sim.tiltDeg)}°`;
+            });
+
+            const btnManFire = document.getElementById('btn-man-fire');
+            btnManFire.addEventListener('mousedown', () => { sim.manualLaserHeld = true; playBuzzerTone(2600, 0.12); });
+            btnManFire.addEventListener('mouseup', () => { sim.manualLaserHeld = false; });
+            btnManFire.addEventListener('mouseleave', () => { sim.manualLaserHeld = false; });
+            btnManFire.addEventListener('touchstart', (e) => { e.preventDefault(); sim.manualLaserHeld = true; playBuzzerTone(2600, 0.12); });
+            btnManFire.addEventListener('touchend', () => { sim.manualLaserHeld = false; });
+
+            document.getElementById('btn-audio').addEventListener('click', () => {
+                sim.audioEnabled = !sim.audioEnabled;
+                document.getElementById('audio-icon').textContent = sim.audioEnabled ? '🔊' : '🔇';
+                document.getElementById('audio-label').textContent = sim.audioEnabled ? 'BUZZER: ON' : 'BUZZER: OFF';
+                if (sim.audioEnabled) playBuzzerTone(2200, 0.08);
+            });
+
+            document.getElementById('btn-reset-cam').addEventListener('click', () => {
+                camOrbit.theta = 0.55;
+                camOrbit.phi = 0.92;
+                camOrbit.radius = 10.5;
+                updateCameraPosition();
+            });
+
+            document.getElementById('btn-clear-uart').addEventListener('click', () => {
+                uartLogEl.innerHTML = '';
+            });
+
+            document.getElementById('btn-toggle-hud').addEventListener('click', () => {
+                document.getElementById('left-hud').classList.toggle('-translate-x-[120%]');
+            });
+
+            // Briefing Mode Toggles
+            document.getElementById('btn-enter-briefing').addEventListener('click', () => {
+                appMode = 'BRIEFING';
+                simulationGroup.visible = false;
+                briefingGroup.visible = true;
+                document.getElementById('canvas-container').style.zIndex = '40';
+                const briefingHud = document.getElementById('briefing-hud');
+                briefingHud.classList.remove('hidden');
+                briefingHud.classList.add('flex');
+                
+                // Adjust camera for briefing
+                // (pulls back further on narrow / portrait screens)
+                camOrbit.radius = 14.5 * Math.max(1, 0.7 / camera.aspect);
+                camOrbit.target.set(0, 0.3, 0);
+                updateCameraPosition();
+
+                // Always open assembled with no info box
+                briefingGroup.rotation.y = 0;
+                [...briefingParts, ...briefingScenery].forEach(p => {
+                    p.position.set(0, 0, 0);
+                    p.scale.setScalar(1);
+                });
+                isExploded = false;
+                selectBriefingPart(null);
+            });
+
+            document.getElementById('btn-exit-briefing').addEventListener('click', () => {
+                appMode = 'SIMULATION';
+                isExploded = false;
+                simulationGroup.visible = true;
+                briefingGroup.visible = false;
+                document.getElementById('canvas-container').style.zIndex = '1';
+                const briefingHud = document.getElementById('briefing-hud');
+                briefingHud.classList.add('hidden');
+                briefingHud.classList.remove('flex');
+                
+                // Restore camera
+                camOrbit.radius = 10.5;
+                camOrbit.target.set(0, 1.1, 1.5);
+                updateCameraPosition();
+            });
+
+            document.getElementById('btn-toggle-explode').addEventListener('click', () => {
+                isExploded = !isExploded;
+            });
+        }
+
+        // ==========================================
+        // 4. ACOUSTIC SENSOR & STM32 STATE MACHINE
+        // ==========================================
+        function updateTargetMovement(dt) {
+            // Keyboard WASD / Arrow / Q-E control
+            const moveSpd = 3.2 * dt;
+            if (keysPressed['KeyW'] || keysPressed['ArrowUp']) targetGroup.position.z -= moveSpd;
+            if (keysPressed['KeyS'] || keysPressed['ArrowDown']) targetGroup.position.z += moveSpd;
+            if (keysPressed['KeyA'] || keysPressed['ArrowLeft']) targetGroup.position.x -= moveSpd;
+            if (keysPressed['KeyD'] || keysPressed['ArrowRight']) targetGroup.position.x += moveSpd;
+            if (keysPressed['KeyE']) targetGroup.position.y += moveSpd * 0.75;
+            if (keysPressed['KeyQ']) targetGroup.position.y -= moveSpd * 0.75;
+
+            // Autonomous Figure-8 Intruder Drone Pattern
+            if (sim.autoMoveTarget) {
+                sim.autoMovePhase += dt * 0.75;
+                targetGroup.position.x = Math.sin(sim.autoMovePhase) * 3.4;
+                targetGroup.position.z = 3.6 + Math.sin(sim.autoMovePhase * 2) * 1.4;
+                targetGroup.position.y = 1.85 + Math.cos(sim.autoMovePhase * 1.5) * 1.35;
+            }
+
+            // Clamp target inside safe arena bounds
+            targetGroup.position.x = THREE.MathUtils.clamp(targetGroup.position.x, -6.5, 6.5);
+            targetGroup.position.z = THREE.MathUtils.clamp(targetGroup.position.z, 0.7, 6.5);
+            targetGroup.position.y = THREE.MathUtils.clamp(targetGroup.position.y, 0.45, 3.2);
+
+            // Spin target visuals
+            targetCoreMesh.rotation.y += dt * 1.8;
+            targetRingMesh.rotation.z -= dt * 2.5;
+
+            // Update floor shadow & drop line
+            targetShadowRing.position.set(targetGroup.position.x, 0.02, targetGroup.position.z);
+            const pts = targetDropLine.geometry.attributes.position.array;
+            pts[0] = targetGroup.position.x;
+            pts[1] = targetGroup.position.y;
+            pts[2] = targetGroup.position.z;
+            pts[3] = targetGroup.position.x;
+            pts[4] = 0.02;
+            pts[5] = targetGroup.position.z;
+            targetDropLine.geometry.attributes.position.needsUpdate = true;
+        }
+
+        // Simulate HC-SR04 Ultrasonic Time-of-Flight Measurement
+        function sampleUltrasonicSensor() {
+            if (sim.isDestroyed) {
+                sim.targetInCone = false;
+                sim.measuredDistCm = 999;
+                sim.registers.tim3_cnt = 30000;
+                return;
+            }
+
+            // Sensor world position
+            const sensorWorldPos = new THREE.Vector3();
+            sensorHeadGroup.getWorldPosition(sensorWorldPos);
+
+            // Turret azimuth forward direction in XZ plane
+            const yawRad = THREE.MathUtils.degToRad(sim.panDeg - 90);
+            const forwardXZ = new THREE.Vector3(Math.sin(yawRad), 0, Math.cos(yawRad)).normalize();
+
+            // Vector from sensor to target in XZ plane
+            const toTargetXZ = new THREE.Vector3(
+                targetGroup.position.x - sensorWorldPos.x,
+                0,
+                targetGroup.position.z - sensorWorldPos.z
+            );
+            const horizontalDistUnits = toTargetXZ.length();
+            toTargetXZ.normalize();
+
+            // Angle between turret azimuth and target azimuth
+            const angleDiffDeg = THREE.MathUtils.radToDeg(forwardXZ.angleTo(toTargetXZ));
+
+            // 3D Euclidean distance in cm (1 unit = 10 cm)
+            const dist3DUnits = sensorWorldPos.distanceTo(targetGroup.position);
+            const distCm = dist3DUnits * 10.0;
+
+            // HC-SR04 Effective Acoustic Cone = 15° (±7.5° half-angle) + target radius allowance
+            if (angleDiffDeg <= 9.5 && distCm <= 60.0) {
+                sim.targetInCone = true;
+                sim.measuredDistCm = distCm;
+                sim.registers.tim3_cnt = Math.round(distCm * 58.2);
+            } else {
+                sim.targetInCone = false;
+                sim.measuredDistCm = 999;
+                sim.registers.tim3_cnt = 30000; // Timeout
+            }
+        }
+
+        function triggerDestruction() {
+            sim.isDestroyed = true;
+            sim.cooldownTimer = 0; // Hold position for a moment after kill
+            targetGroup.visible = false;
+            targetShadowRing.visible = false;
+            targetDropLine.visible = false;
+            
+            playBuzzerTone(100, 0.4, 'sawtooth');
+            logUART('[FCS] TARGET NEUTRALIZED', 'text-[#ff2a4b] font-bold');
+
+            // Spawn Particles
+            const count = 180;
+            const geo = new THREE.BufferGeometry();
+            const pos = new Float32Array(count * 3);
+            const cols = new Float32Array(count * 3);
+            explosionVelocities = [];
+
+            const c1 = new THREE.Color(0xff2a4b);
+            const c2 = new THREE.Color(0x00ff88);
+            const origin = targetGroup.position.clone();
+
+            for (let i = 0; i < count; i++) {
+                pos[i*3] = origin.x;
+                pos[i*3+1] = origin.y;
+                pos[i*3+2] = origin.z;
+
+                const theta = Math.random() * 2 * Math.PI;
+                const phi = Math.acos((Math.random() * 2) - 1);
+                const speed = 1.5 + Math.random() * 4.5;
+                
+                explosionVelocities.push({
+                    x: Math.sin(phi) * Math.cos(theta) * speed,
+                    y: Math.sin(phi) * Math.sin(theta) * speed,
+                    z: Math.cos(phi) * speed
+                });
+
+                const color = Math.random() > 0.45 ? c1 : c2;
+                cols[i*3] = color.r;
+                cols[i*3+1] = color.g;
+                cols[i*3+2] = color.b;
+            }
+
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+
+            const mat = new THREE.PointsMaterial({
+                size: 0.12,
+                vertexColors: true,
+                transparent: true,
+                opacity: 1.0,
+                depthWrite: false
+            });
+
+            if (explosionParticles) {
+                scene.remove(explosionParticles);
+                explosionParticles.geometry.dispose();
+                explosionParticles.material.dispose();
+            }
+
+            explosionParticles = new THREE.Points(geo, mat);
+            scene.add(explosionParticles);
+            explosionActive = true;
+            explosionTime = 0;
+        }
+
+        // Exact STM32 Keil C Firmware Finite State Machine Execution
+        function stepSTM32StateMachine(dt) {
+            sampleUltrasonicSensor();
+
+            if (sim.manualMode) {
+                sim.laserOn = sim.manualLaserHeld;
+                sim.buzzerOn = sim.manualLaserHeld;
+                return;
+            }
+
+            switch (sim.state) {
+                case STATES.PATROL:
+                    sim.laserOn = false;
+                    sim.buzzerOn = false;
+                    sim.confirmHits = 0;
+
+                    // Smooth return of Tilt servo to level (0°)
+                    sim.tiltDeg = THREE.MathUtils.lerp(sim.tiltDeg, 0, dt * 6);
+
+                    // Check acoustic threshold (< engageThresholdCm)
+                    if (sim.targetInCone && sim.measuredDistCm < sim.engageThresholdCm) {
+                        sim.confirmHits = 1;
+                        sim.verifyTimer = 0;
+                        sim.state = STATES.VERIFY;
+                    } else {
+                        // Sweep Pan servo between 15° and 165°
+                        sim.panDeg += sim.panDir * 55 * sim.sweepSpeed * dt;
+                        if (sim.panDeg >= 165) {
+                            sim.panDeg = 165;
+                            sim.panDir = -1;
+                        } else if (sim.panDeg <= 15) {
+                            sim.panDeg = 15;
+                            sim.panDir = 1;
+                        }
+                    }
+                    break;
+
+                case STATES.VERIFY:
+                    // Halt pan sweep and take 3 rapid acoustic confirmation pings
+                    sim.verifyTimer += dt;
+                    if (sim.verifyTimer >= 0.08) {
+                        sim.verifyTimer = 0;
+                        if (sim.targetInCone && sim.measuredDistCm < sim.engageThresholdCm) {
+                            sim.confirmHits++;
+                            playBuzzerTone(1600, 0.04);
+                            if (sim.confirmHits >= 3) {
+                                // Transition to ENGAGE
+                                sim.state = STATES.ENGAGE;
+                                sim.cooldownTimer = 0;
+                                sim.laserOn = true;
+                                sim.buzzerOn = true;
+
+                                // Initial calculation
+                                const sensorPos = new THREE.Vector3();
+                                sensorHeadGroup.getWorldPosition(sensorPos);
+                                const dy = targetGroup.position.y - sensorPos.y;
+                                const dxz = Math.hypot(
+                                    targetGroup.position.x - sensorPos.x,
+                                    targetGroup.position.z - sensorPos.z
+                                );
+                                const targetPitchDeg = THREE.MathUtils.radToDeg(Math.atan2(dy, dxz));
+                                sim.tiltDeg = THREE.MathUtils.clamp(targetPitchDeg, -20, 45);
+
+                                // Chirp buzzer and transmit USART1 packet
+                                playBuzzerTone(2800, 0.16);
+                                const azStr = String(Math.round(sim.panDeg)).padStart(3, '0');
+                                const rngStr = String(Math.round(sim.measuredDistCm)).padStart(2, '0');
+                                logUART(`[LOCK] AZIMUTH: ${azStr} deg | RANGE: ${rngStr} cm | FCS: ENGAGED`, 'text-[#ff2a4b] font-bold');
+                            }
+                        } else {
+                            // Spurious echo rejected -> resume patrol
+                            sim.state = STATES.PATROL;
+                        }
+                    }
+                    break;
+
+                case STATES.ENGAGE:
+                    if (!sim.isDestroyed) {
+                        // Active Target Tracking & Laser Firing
+                        sim.laserOn = true;
+                        sim.buzzerOn = false;
+
+                        const sensorPos = new THREE.Vector3();
+                        sensorHeadGroup.getWorldPosition(sensorPos);
+                        
+                        const dx = targetGroup.position.x - sensorPos.x;
+                        const dy = targetGroup.position.y - sensorPos.y;
+                        const dz = targetGroup.position.z - sensorPos.z;
+                        
+                        const dxz = Math.hypot(dx, dz);
+                        
+                        // Active Pitch Tracking (High speed lock-on)
+                        const desiredPitch = THREE.MathUtils.clamp(
+                            THREE.MathUtils.radToDeg(Math.atan2(dy, dxz)),
+                            -20, 45
+                        );
+                        sim.tiltDeg = THREE.MathUtils.lerp(sim.tiltDeg, desiredPitch, dt * 35);
+
+                        // Active Yaw (Pan) Tracking (High speed lock-on)
+                        const desiredPanRad = Math.atan2(dx, dz);
+                        const desiredPan = THREE.MathUtils.clamp(
+                            THREE.MathUtils.radToDeg(desiredPanRad) + 90, 
+                            15, 165
+                        );
+                        sim.panDeg = THREE.MathUtils.lerp(sim.panDeg, desiredPan, dt * 35);
+                    } else {
+                        // Once destroyed, hold position for 2 seconds before cooldown
+                        sim.cooldownTimer += dt;
+                        if (sim.cooldownTimer >= 2.0) {
+                            sim.state = STATES.COOLDOWN;
+                        }
+                    }
+                    break;
+
+                case STATES.COOLDOWN:
+                    sim.laserOn = false;
+                    sim.buzzerOn = false;
+                    logUART('[SYS] TARGET CLEARED - RESUMING PATROL', 'text-emerald-400');
+                    // Nudge pan slightly so it continues sweeping cleanly
+                    sim.panDeg += sim.panDir * 4;
+                    sim.state = STATES.PATROL;
+                    break;
+            }
+
+            // Compute STM32 TIM2->CCR1 and CCR2 pulse widths in microseconds (1000..2000 us)
+            sim.registers.ccr1 = Math.round(1000 + (sim.panDeg / 180.0) * 1000);
+            sim.registers.ccr2 = Math.round(1500 + (sim.tiltDeg / 90.0) * 500);
+            sim.registers.gpiob_odr = (sim.laserOn ? 0x0001 : 0x0000) | (sim.buzzerOn ? 0x0002 : 0x0000);
+        }
+
+        // ==========================================
+        // 5. UPDATE 3D KINEMATICS, LASER & HUD
+        // ==========================================
+        function update3DVisuals(dt) {
+            // Apply Pan (Yaw around Y) and Tilt (Pitch around local X; negative X tilts upward in Three.js)
+            yawGroup.rotation.y = THREE.MathUtils.degToRad(sim.panDeg - 90);
+            pitchGroup.rotation.x = THREE.MathUtils.degToRad(-sim.tiltDeg);
+
+            updateHeadCable();
+
+            // Update Ultrasonic Cone color based on state
+            if (sim.state === STATES.ENGAGE || sim.laserOn) {
+                acousticConeMat.color.setHex(0xff2a4b);
+                acousticConeMat.opacity = 0.24;
+            } else if (sim.state === STATES.VERIFY) {
+                acousticConeMat.color.setHex(0xffaa00);
+                acousticConeMat.opacity = 0.22;
+            } else {
+                acousticConeMat.color.setHex(0x00ff88);
+                acousticConeMat.opacity = 0.13;
+            }
+
+            // Update 650nm Laser Beam & Impact Point
+            if (sim.laserOn) {
+                laserBeamMesh.visible = true;
+
+                // Boresight: the laser sits above and beside the sensor, so when the
+                // sensor axis is on the target, angle the beam to meet it there
+                laserBeamMesh.rotation.set(0, 0, 0);
+                const aimOrigin = sensorHeadGroup.getWorldPosition(new THREE.Vector3());
+                const aimDir = new THREE.Vector3(0, 0, 1)
+                    .applyQuaternion(sensorHeadGroup.getWorldQuaternion(new THREE.Quaternion()));
+                if (!sim.isDestroyed && new THREE.Ray(aimOrigin, aimDir).distanceToPoint(targetGroup.position) < 0.3) {
+                    laserBeamMesh.lookAt(targetGroup.position);
+                }
+
+                // World position and direction of laser emitter
+                const laserOrigin = new THREE.Vector3();
+                laserBeamMesh.getWorldPosition(laserOrigin);
+
+                const laserQuat = new THREE.Quaternion();
+                laserBeamMesh.getWorldQuaternion(laserQuat);
+                const laserDir = new THREE.Vector3(0, 0, 1).applyQuaternion(laserQuat).normalize();
+
+                // Raycast against target core & floor
+                raycaster.set(laserOrigin, laserDir);
+                const hits = raycaster.intersectObjects([targetCoreMesh], false);
+
+                let beamDist = 6.5;
+                if (hits.length > 0) {
+                    beamDist = hits[0].distance;
+                    laserImpactMesh.visible = true;
+                    laserImpactMesh.position.copy(hits[0].point);
+
+                    // Deplete Target Health if laser is actively hitting the target
+                    if (appMode === 'SIMULATION' && !sim.isDestroyed) {
+                        // sim.targetHealth -= 20 * dt; // ~5 seconds of sustained laser fire to destroy
+                        sim.targetHealth -= 125 * dt; // ~5 seconds of sustained laser fire to destroy
+                        if (sim.targetHealth <= 0) {
+                            sim.targetHealth = 0;
+                            triggerDestruction();
+                        }
+                    }
+                } else {
+                    laserImpactMesh.visible = false;
+                }
+
+                laserBeamMesh.scale.set(1, 1, beamDist);
+            } else {
+                laserBeamMesh.visible = false;
+                laserImpactMesh.visible = false;
+            }
+        }
+
+        function updateHUD() {
+            // Kinematic values
+            document.getElementById('val-azimuth').textContent = `${String(Math.round(sim.panDeg)).padStart(3, '0')}°`;
+            const elSign = sim.tiltDeg >= 0 ? '+' : '';
+            document.getElementById('val-elevation').textContent = `${elSign}${Math.round(sim.tiltDeg)}°`;
+            document.getElementById('val-range').textContent = sim.measuredDistCm < 900
+                ? `${Math.round(sim.measuredDistCm)} cm`
+                : '-- cm';
+            document.getElementById('val-health').textContent = `${Math.ceil(sim.targetHealth)}%`;
+
+            // Registers
+            document.getElementById('reg-ccr1').textContent = `${sim.registers.ccr1} µs`;
+            document.getElementById('reg-ccr2').textContent = `${sim.registers.ccr2} µs`;
+            document.getElementById('reg-tim3').textContent = `${String(sim.registers.tim3_cnt).padStart(5, '0')} µs`;
+            document.getElementById('reg-hits').textContent = `${sim.confirmHits} / 3`;
+
+            const gpiobEl = document.getElementById('reg-gpiob');
+            if (sim.laserOn) {
+                gpiobEl.textContent = `0x000${sim.registers.gpiob_odr} [LASER ON]`;
+                gpiobEl.className = 'text-[#ff2a4b] font-bold';
+            } else {
+                gpiobEl.textContent = '0x0000 [SAFE]';
+                gpiobEl.className = 'text-slate-300';
+            }
+
+            // State Badge Styling
+            const badge = document.getElementById('state-badge');
+            const stateTxt = document.getElementById('state-text');
+            stateTxt.textContent = sim.manualMode ? 'MANUAL_OVERRIDE' : sim.state;
+
+            badge.classList.remove('state-engage-glow');
+            if (sim.state === STATES.ENGAGE || sim.laserOn) {
+                stateTxt.style.color = '#ff2a4b';
+                badge.classList.add('state-engage-glow');
+            } else if (sim.state === STATES.VERIFY) {
+                stateTxt.style.color = '#ffaa00';
+            } else if (sim.manualMode) {
+                stateTxt.style.color = '#38bdf8';
+            } else {
+                stateTxt.style.color = '#00ff88';
+            }
+
+            drawMiniPolarRadar();
+        }
+
+        // 2D Polar Radar Scope Overlay
+        const radarCanvas = document.getElementById('radar-canvas');
+        const rCtx = radarCanvas.getContext('2d');
+
+        function drawMiniPolarRadar() {
+            const w = radarCanvas.width;
+            const h = radarCanvas.height;
+            const cx = w / 2;
+            const cy = h - 6;
+            const maxR = h - 12;
+
+            rCtx.clearRect(0, 0, w, h);
+
+            // Range semicircles
+            rCtx.strokeStyle = 'rgba(0, 255, 136, 0.25)';
+            rCtx.lineWidth = 1;
+            [0.33, 0.66, 1.0].forEach((f) => {
+                rCtx.beginPath();
+                rCtx.arc(cx, cy, maxR * f, Math.PI, 0);
+                rCtx.stroke();
+            });
+
+            // Engagement threshold arc
+            const threshR = (sim.engageThresholdCm / 60.0) * maxR;
+            rCtx.strokeStyle = 'rgba(255, 42, 75, 0.65)';
+            rCtx.beginPath();
+            rCtx.arc(cx, cy, threshR, Math.PI, 0);
+            rCtx.stroke();
+
+            // Sweep beam line (panDeg 15..165 -> canvas angle PI..0)
+            const sweepAngle = Math.PI - THREE.MathUtils.degToRad(sim.panDeg);
+            rCtx.strokeStyle = sim.laserOn ? '#ff2a4b' : '#00ff88';
+            rCtx.lineWidth = 2;
+            rCtx.beginPath();
+            rCtx.moveTo(cx, cy);
+            rCtx.lineTo(cx + Math.cos(sweepAngle) * maxR, cy - Math.sin(sweepAngle) * maxR);
+            rCtx.stroke();
+
+            // Plot target blip relative to turret if active
+            if (!sim.isDestroyed) {
+                const tDistCm = Math.hypot(targetGroup.position.x, targetGroup.position.z) * 10;
+                if (tDistCm <= 65) {
+                    const tAngleRad = Math.atan2(targetGroup.position.z, -targetGroup.position.x);
+                    const rPx = (tDistCm / 60.0) * maxR;
+                    const bx = cx + Math.cos(tAngleRad) * rPx;
+                    const by = cy - Math.sin(tAngleRad) * rPx;
+
+                    rCtx.fillStyle = sim.targetInCone ? '#ff2a4b' : '#ffaa00';
+                    rCtx.beginPath();
+                    rCtx.arc(bx, by, 3.2, 0, Math.PI * 2);
+                    rCtx.fill();
+                }
+            }
+        }
+
+        // Handle particle animation in scene
+        function updateExplosion(dt) {
+            if (!explosionActive || !explosionParticles) return;
+            explosionTime += dt;
+            
+            const positions = explosionParticles.geometry.attributes.position.array;
+            for(let i = 0; i < explosionVelocities.length; i++) {
+                // Gravity
+                explosionVelocities[i].y -= 9.8 * dt;
+
+                positions[i*3] += explosionVelocities[i].x * dt;
+                positions[i*3+1] += explosionVelocities[i].y * dt;
+                positions[i*3+2] += explosionVelocities[i].z * dt;
+            }
+            explosionParticles.geometry.attributes.position.needsUpdate = true;
+
+            const lifeRatio = explosionTime / 1.2;
+            explosionParticles.material.opacity = Math.max(0, 1.0 - lifeRatio);
+
+            if (explosionTime >= 1.2) {
+                scene.remove(explosionParticles);
+                explosionParticles.geometry.dispose();
+                explosionParticles.material.dispose();
+                explosionParticles = null;
+                explosionActive = false;
+            }
+        }
+
+        // ==========================================
+        // 6. MAIN ANIMATION LOOP
+        // ==========================================
+        let lastTime = 0;
+        function animate(now = 0) {
+            requestAnimationFrame(animate);
+            const dt = Math.min((now - lastTime) / 1000, 0.05);
+            lastTime = now;
+
+            if (appMode === 'SIMULATION') {
+                updateTargetMovement(dt);
+                stepSTM32StateMachine(dt);
+                update3DVisuals(dt);
+                updateHUD();
+                updateExplosion(dt);
+            } else if (appMode === 'BRIEFING') {
+                animateBriefing(dt);
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        window.onload = function () {
+            initThreeScene();
+            animate();
+        };
+    </script>
+</body>
+</html>

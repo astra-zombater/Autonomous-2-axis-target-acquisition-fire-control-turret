@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Autonomous 2-Axis Laser Sentry Turret Shape</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0b0f17;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <script>
+    // Scene, Camera & Renderer Setup
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b0f17);
+
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 200);
+    camera.position.set(-10, 9, 12);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 2.4, 0);
+
+    // Lighting
+    scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.2);
+    keyLight.position.set(10, 18, 12);
+    keyLight.castShadow = true;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.5);
+    rimLight.position.set(-12, 8, -10);
+    scene.add(rimLight);
+
+    // Materials
+    const matAnodizedBlack = new THREE.MeshStandardMaterial({ color: 0x1e2126, roughness: 0.38, metalness: 0.65 });
+    const matDarkPlastic = new THREE.MeshStandardMaterial({ color: 0x141619, roughness: 0.55, metalness: 0.15 });
+    const matBluePCB = new THREE.MeshStandardMaterial({ color: 0x165396, roughness: 0.35, metalness: 0.25 });
+    const matBlackPCB = new THREE.MeshStandardMaterial({ color: 0x121417, roughness: 0.4, metalness: 0.3 });
+    const matServoBlue = new THREE.MeshPhysicalMaterial({ color: 0x1d4ed8, roughness: 0.22, metalness: 0.05, transparent: true, opacity: 0.86 });
+    const matBrushedAluminum = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.25, metalness: 0.88 });
+    const matTransducerMesh = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.8, metalness: 0.4 });
+    const matBrass = new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.26, metalness: 0.9 });
+    const matWhitePlastic = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4, metalness: 0.05 });
+    const matICChip = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.5, metalness: 0.2 });
+
+    // Geometry Helpers
+    function makeBox(w, h, d, mat, x = 0, y = 0, z = 0) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    }
+
+    function makeCyl(rTop, rBot, h, segs, mat, x = 0, y = 0, z = 0) {
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, segs), mat);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    }
+
+    function createRibbonCable(pointsArray, wireColors = [0xdc2626, 0xea580c, 0xeab308, 0x16a34a, 0x2563eb]) {
+      const group = new THREE.Group();
+      const wireRadius = 0.042;
+      const spacing = wireRadius * 2.05;
+
+      wireColors.forEach((col, idx) => {
+        const offset = (idx - (wireColors.length - 1) / 2) * spacing;
+        const offsetPoints = pointsArray.map(p => new THREE.Vector3(p.x + offset, p.y, p.z + offset * 0.35));
+        const curve = new THREE.CatmullRomCurve3(offsetPoints);
+        const geo = new THREE.TubeGeometry(curve, 32, wireRadius, 8, false);
+        const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.45, metalness: 0.1 });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.castShadow = true;
+        group.add(mesh);
+      });
+
+      const connGeo = new THREE.BoxGeometry(wireColors.length * spacing + 0.06, 0.36, 0.16);
+      const startConn = new THREE.Mesh(connGeo, matDarkPlastic);
+      startConn.position.copy(pointsArray[0]);
+      group.add(startConn);
+
+      const endConn = new THREE.Mesh(connGeo, matDarkPlastic);
+      endConn.position.copy(pointsArray[pointsArray.length - 1]);
+      group.add(endConn);
+
+      return group;
+    }
+
+    // ============================================================================
+    // TURRET 3D SHAPE ASSEMBLY
+    // ============================================================================
+    function buildTurretShape() {
+      const turretRoot = new THREE.Group();
+
+      // 1. Matte Black Square Base Plate + Rubber Feet + Corner Bores
+      const baseWidth = 6.8;
+      const baseDepth = 6.8;
+      const baseHeight = 0.42;
+      turretRoot.add(makeBox(baseWidth, baseHeight, baseDepth, matAnodizedBlack, 0, baseHeight / 2 + 0.12, 0));
+
+      [[-2.95, -2.95], [2.95, -2.95], [-2.95, 2.95], [2.95, 2.95]].forEach(([cx, cz]) => {
+        turretRoot.add(makeCyl(0.28, 0.32, 0.14, 16, matDarkPlastic, cx, 0.07, cz));
+        turretRoot.add(makeCyl(0.16, 0.16, 0.02, 16, matDarkPlastic, cx, baseHeight + 0.125, cz));
+      });
+
+      // Fixed Central Pedestal Mount
+      turretRoot.add(makeBox(2.4, 0.18, 2.4, matAnodizedBlack, -0.35, baseHeight + 0.21, -0.2));
+      turretRoot.add(makeCyl(0.75, 0.85, 0.55, 24, matDarkPlastic, -0.35, baseHeight + 0.52, -0.2));
+
+      // 2. Right-Side Microcontroller PCB + USB Cable
+      const mcuGroup = new THREE.Group();
+      mcuGroup.position.set(1.85, baseHeight + 0.28, -0.55);
+      turretRoot.add(mcuGroup);
+
+      mcuGroup.add(makeBox(2.5, 0.12, 1.15, matBluePCB, 0, 0, 0));
+      [[-1.05, -0.45], [1.05, -0.45], [-1.05, 0.45], [1.05, 0.45]].forEach(([sx, sz]) => {
+        mcuGroup.add(makeCyl(0.08, 0.08, 0.18, 10, matBrass, sx, -0.1, sz));
+      });
+
+      const mcuChip = makeBox(0.52, 0.08, 0.52, matICChip, -0.1, 0.09, 0);
+      mcuChip.rotation.y = Math.PI / 4;
+      mcuGroup.add(mcuChip);
+
+      for (let i = -0.9; i <= 0.75; i += 0.18) {
+        mcuGroup.add(makeBox(0.1, 0.22, 0.1, matDarkPlastic, i, 0.15, -0.46));
+        mcuGroup.add(makeBox(0.1, 0.22, 0.1, matDarkPlastic, i, 0.15, 0.46));
+        mcuGroup.add(makeCyl(0.015, 0.015, 0.16, 6, matBrushedAluminum, i, 0.28, -0.46));
+        mcuGroup.add(makeCyl(0.015, 0.015, 0.16, 6, matBrushedAluminum, i, 0.28, 0.46));
+      }
+
+      mcuGroup.add(makeBox(0.45, 0.24, 0.42, matBrushedAluminum, 1.18, 0.14, 0));
+      mcuGroup.add(makeBox(1.15, 0.36, 0.56, matDarkPlastic, 1.92, 0.14, 0));
+      const usbStrainRelief = makeCyl(0.14, 0.18, 0.45, 12, matDarkPlastic, 2.65, 0.14, 0);
+      usbStrainRelief.rotation.z = Math.PI / 2;
+      mcuGroup.add(usbStrainRelief);
+
+      const usbCableCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(2.8, 0.14, 0),
+        new THREE.Vector3(4.5, -0.05, 0.1),
+        new THREE.Vector3(7.0, -0.35, 0.35),
+        new THREE.Vector3(11.0, -0.42, 0.5)
+      ]);
+      const usbCable = new THREE.Mesh(new THREE.TubeGeometry(usbCableCurve, 24, 0.11, 10, false), matDarkPlastic);
+      usbCable.castShadow = true;
+      mcuGroup.add(usbCable);
+
+      // 3. Front-Right Buzzer & Buck Converter Sub-Board
+      const powerAudioGroup = new THREE.Group();
+      powerAudioGroup.position.set(1.75, baseHeight + 0.22, 1.75);
+      turretRoot.add(powerAudioGroup);
+
+      powerAudioGroup.add(makeBox(1.65, 0.1, 1.05, matBluePCB, 0, 0, 0));
+      powerAudioGroup.add(makeCyl(0.36, 0.36, 0.46, 24, matDarkPlastic, -0.25, 0.28, 0.05));
+      powerAudioGroup.add(makeCyl(0.08, 0.08, 0.02, 12, matICChip, -0.25, 0.515, 0.05));
+      powerAudioGroup.add(makeCyl(0.22, 0.22, 0.52, 20, matBrushedAluminum, 0.42, 0.31, -0.18));
+      powerAudioGroup.add(makeBox(0.36, 0.22, 0.36, matICChip, 0.42, 0.16, 0.25));
+
+      // 4. Pan-Axis Bracket & SG90 Micro Servo (Yaw Group)
+      const yawPivot = new THREE.Group();
+      yawPivot.position.set(-0.35, baseHeight + 0.82, -0.2);
+      turretRoot.add(yawPivot);
+
+      yawPivot.add(makeBox(2.2, 0.18, 2.1, matAnodizedBlack, 0, 0.09, 0));
+
+      const armHeight = 1.95;
+      yawPivot.add(makeBox(0.22, armHeight, 1.15, matAnodizedBlack, -0.98, armHeight / 2 + 0.18, 0));
+      yawPivot.add(makeBox(0.22, armHeight, 1.15, matAnodizedBlack, 0.98, armHeight / 2 + 0.18, 0));
+
+      const leftBolt = makeCyl(0.24, 0.24, 0.16, 18, matDarkPlastic, -1.14, 1.82, 0);
+      leftBolt.rotation.z = Math.PI / 2;
+      const rightBolt = makeCyl(0.24, 0.24, 0.16, 18, matDarkPlastic, 1.14, 1.82, 0);
+      rightBolt.rotation.z = Math.PI / 2;
+      yawPivot.add(leftBolt, rightBolt);
+
+      // SG90 Servo inside U-bracket
+      const servoGroup = new THREE.Group();
+      servoGroup.position.set(0.05, 0.85, 0.05);
+      yawPivot.add(servoGroup);
+
+      servoGroup.add(makeBox(0.76, 1.12, 1.38, matServoBlue, 0, 0, 0));
+      servoGroup.add(makeBox(0.76, 0.1, 1.85, matServoBlue, 0, 0.24, 0));
+      servoGroup.add(makeCyl(0.32, 0.32, 0.22, 18, matServoBlue, 0, 0.65, 0.32));
+      servoGroup.add(makeCyl(0.12, 0.12, 0.18, 14, matWhitePlastic, 0, 0.82, 0.32));
+      servoGroup.add(makeBox(0.18, 0.08, 0.68, matWhitePlastic, 0, 0.92, 0.42));
+      servoGroup.add(makeBox(0.02, 0.48, 0.82, new THREE.MeshStandardMaterial({ color: 0x1e293b }), 0.385, -0.05, 0));
+
+      // 5. Tilt-Axis Top Deck, HC-SR04 Ultrasonic Sensor & Brass Laser Module (Pitch Group)
+      const pitchPivot = new THREE.Group();
+      pitchPivot.position.set(0, 1.82, 0);
+      yawPivot.add(pitchPivot);
+
+      pitchPivot.add(makeBox(1.68, 0.55, 0.95, matDarkPlastic, 0, 0.05, 0));
+      pitchPivot.add(makeBox(2.45, 0.22, 2.85, matAnodizedBlack, 0, 0.55, 0.15));
+
+      // HC-SR04 Ultrasonic Module
+      const sr04Group = new THREE.Group();
+      sr04Group.position.set(0, 1.25, 1.48);
+      pitchPivot.add(sr04Group);
+
+      sr04Group.add(makeBox(2.15, 1.05, 0.28, matAnodizedBlack, 0, -0.08, -0.18));
+      sr04Group.add(makeBox(2.35, 1.05, 0.1, matBluePCB, 0, 0.05, 0));
+
+      [-0.64, 0.64].forEach(tx => {
+        const barrel = makeCyl(0.42, 0.42, 0.62, 28, matBrushedAluminum, tx, 0.05, 0.34);
+        barrel.rotation.x = Math.PI / 2;
+        sr04Group.add(barrel);
+
+        const meshCenter = makeCyl(0.32, 0.32, 0.04, 24, matTransducerMesh, tx, 0.05, 0.64);
+        meshCenter.rotation.x = Math.PI / 2;
+        sr04Group.add(meshCenter);
+      });
+
+      sr04Group.add(makeBox(0.42, 0.16, 0.18, matBrushedAluminum, 0, 0.44, 0.12));
+      sr04Group.add(makeBox(0.68, 0.36, 0.18, matDarkPlastic, 0, -0.62, 0.06));
+
+      // Elevated Brass Laser Diode Module (Lifted above HC-SR04 line-of-sight)
+      const laserMountGroup = new THREE.Group();
+      laserMountGroup.position.set(-0.55, 2.05, -0.25);
+      pitchPivot.add(laserMountGroup);
+
+      // Anodized Riser Tower connecting top deck to elevated laser platform
+      laserMountGroup.add(makeBox(0.85, 1.32, 1.05, matAnodizedBlack, 0, -0.71, -0.05));
+      laserMountGroup.add(makeBox(1.25, 0.12, 1.45, matAnodizedBlack, 0, -0.06, 0));
+
+      laserMountGroup.add(makeBox(1.15, 0.1, 1.45, matBlackPCB, 0, 0.05, 0));
+      laserMountGroup.add(makeBox(0.14, 0.85, 1.35, matAnodizedBlack, 0.58, 0.40, 0));
+
+      const brassBarrel = makeCyl(0.24, 0.24, 1.15, 24, matBrass, -0.05, 0.47, 0.18);
+      brassBarrel.rotation.x = Math.PI / 2;
+      laserMountGroup.add(brassBarrel);
+
+      const laserLens = makeCyl(0.09, 0.09, 0.04, 16, new THREE.MeshBasicMaterial({ color: 0xff2222 }), -0.05, 0.47, 0.76);
+      laserLens.rotation.x = Math.PI / 2;
+      laserMountGroup.add(laserLens);
+
+      // 6. Multi-Colored Jumper Wire Harnesses
+      turretRoot.add(createRibbonCable([
+        new THREE.Vector3(-2.35, baseHeight + 0.32, 0.85),
+        new THREE.Vector3(-2.75, 2.35, 0.45),
+        new THREE.Vector3(-2.45, 4.15, -0.25),
+        new THREE.Vector3(-1.35, 4.65, -0.45)
+      ], [0x16a34a, 0xeab308, 0xea580c, 0xdc2626]));
+
+      turretRoot.add(createRibbonCable([
+        new THREE.Vector3(0.85, baseHeight + 0.3, 1.85),
+        new THREE.Vector3(-0.65, baseHeight + 0.26, 2.05),
+        new THREE.Vector3(-1.85, baseHeight + 0.35, 0.95),
+        new THREE.Vector3(-1.65, 1.45, -0.25)
+      ], [0x2563eb, 0x16a34a, 0xeab308, 0xdc2626]));
+
+      turretRoot.add(createRibbonCable([
+        new THREE.Vector3(1.15, baseHeight + 0.55, -0.95),
+        new THREE.Vector3(1.65, 1.65, -1.25),
+        new THREE.Vector3(2.35, 1.55, -0.95),
+        new THREE.Vector3(2.45, baseHeight + 0.55, -0.95)
+      ], [0x16a34a, 0xea580c, 0xdc2626]));
+
+      return { turretRoot, yawPivot, pitchPivot };
+    }
+
+    const turret = buildTurretShape();
+    scene.add(turret.turretRoot);
+
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    window.onload = function () {
+      animate();
+    };
+  </script>
+</body>
+</html>
